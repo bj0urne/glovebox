@@ -1,0 +1,9 @@
+target/
+dist/
+*.deb
+icon.iconset/
+.DS_Store
+# never commit login tokens or keys
+config.json
+.env
+CLAUDE.local.md

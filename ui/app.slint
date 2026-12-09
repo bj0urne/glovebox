@@ -1,0 +1,1387 @@
+import { ListView, AboutSlint } from "std-widgets.slint";
+import { Pal, Bevel, RoundBtn, LedToggle, Groove, Field, SideHeader } from "widgets.slint";
+import { Hifi, Marquee, MetalBtn, MetalKey, Silk, SegBar, Knob, Vfd, Transport, KeyBank, Screw } from "stereo.slint";
+
+export struct Track {
+    id: string,
+    uri: string,
+    title: string,
+    artist: string,
+    album: string,
+    time: string,
+    added: string,
+    starred: bool,
+    selected: bool,
+    now: bool,
+}
+
+export struct PlaylistItem {
+    id: string,
+    name: string,
+    owned: bool,
+    count: int,
+}
+
+export struct DeviceItem {
+    id: string,
+    name: string,
+    kind: string,
+    selected: bool,
+}
+
+export struct Tile {
+    id: string,
+    kind: string,
+    title: string,
+    sub: string,
+    image: image,
+}
+
+export enum ArtMode { sidebar, mini, full }
+
+// The cover image with an optional hover overlay.
+component Cover inherits Rectangle {
+    in property <image> source;
+    in property <color> tint: #333333;
+    clip: true;
+    background: root.tint;
+    Image { source: root.source; width: 100%; height: 100%; image-fit: cover; }
+    if root.source.width == 0: Image {
+        source: @image-url("icons/note.svg");
+        width: parent.width * 0.3; height: self.width;
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+        colorize: #ffffff40;
+    }
+}
+
+// One cover on the full-screen stage. off: 0 = centre, ±1 = beside it (small, faded), ±2 = off stage.
+component FsCover inherits Rectangle {
+    // off: 0 = the current cover (big), ±1, ±2… = the covers before/after it, in a row at `side` size
+    in property <image> source;
+    in property <float> off;
+    in property <length> big;
+    in property <length> side;
+    in property <length> gap: 28px;
+    in property <length> stage-w;
+    in property <length> top;
+    callback clicked;
+    property <float> a: abs(root.off);
+    property <float> a1: min(1, root.a);
+    property <length> size: root.big - (root.big - root.side) * root.a1;
+    // distance of the centre from the stage centre: grows smoothly from 0 to the first side slot, then one slot per step
+    property <length> first: root.big / 2 + root.gap + root.side / 2;
+    property <length> dist: root.a <= 1 ? root.a * root.first : root.first + (root.a - 1) * (root.side + root.gap);
+    width: self.size; height: self.size;
+    x: root.stage-w / 2 + (root.off < 0 ? -1 : 1) * root.dist - self.size / 2;
+    y: root.top + (root.big - self.size) / 2;
+    z: 100 - root.a;
+    // artwork stays as it is (no fading): covers that don't fit just aren't drawn
+    visible: root.source.width > 0 && self.x + self.width > 0 && self.x < root.stage-w;
+    border-radius: 8px;
+    background: #000000;
+    drop-shadow-blur: 30px * (1 - root.a1) + 10px * root.a1;
+    drop-shadow-color: #000000c0;
+    drop-shadow-offset-y: 10px * (1 - root.a1) + 4px * root.a1;
+    Cover { width: 100%; height: 100%; border-radius: 8px; source: root.source; tint: #2a2a2a; }
+    ta := TouchArea { enabled: root.a > 0.5; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Spotify attribution: the official logo (or the word until the logo file is added) and a link back.
+component SpotifyLink inherits HorizontalLayout {
+    in property <image> logo;
+    in property <length> logo-h: 20px;
+    in property <string> label: "OPEN SPOTIFY";
+    in property <bool> arrow: true;
+    in property <length> label-size: 10px;
+    callback clicked;
+    spacing: 8px; alignment: start;
+    VerticalLayout {
+        alignment: center;
+        // Spotify's minimum: 70px wide for the full logo
+        if root.logo.width > 0: Image { source: root.logo; width: max(70px, root.logo-h * root.logo.width / root.logo.height); height: self.width * root.logo.height / root.logo.width; }
+        if root.logo.width == 0: Text { width: 70px; text: "Spotify"; color: #ffffff; font-size: 13px; font-weight: 700; }
+    }
+    VerticalLayout {
+        alignment: center;
+        Text {
+            text: root.arrow ? root.label + "  →" : root.label;
+            color: link-ta.has-hover ? #ffffff : #b8b8b8;
+            font-size: root.label-size; font-weight: 700; letter-spacing: root.arrow ? 1px : 0.3px;
+            link-ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+        }
+    }
+}
+
+// An album or playlist in the search results.
+component TileView inherits Rectangle {
+    in property <Tile> tile;
+    callback clicked;
+    width: 88px; height: 128px;
+    VerticalLayout {
+        spacing: 3px;
+        Rectangle {
+            width: 88px; height: 88px;
+            background: #000000;
+            drop-shadow-blur: ta.has-hover ? 9px : 5px; drop-shadow-color: #000000a0; drop-shadow-offset-y: ta.has-hover ? 3px : 2px;
+            animate drop-shadow-blur, drop-shadow-offset-y { duration: 120ms; }
+            border-radius: 4px;
+            Cover { width: 88px; height: 88px; source: root.tile.image; tint: #333333; border-radius: 4px; }
+        }
+        Rectangle { height: 2px; }
+        Text { text: root.tile.title; color: ta.has-hover ? #ffffff : #e6e6e6; font-size: 12px; overflow: elide; }
+        Text { text: root.tile.sub; color: ta.has-hover ? #c8c8c8 : #9a9a9a; font-size: 11px; overflow: elide; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A titled, sideways-scrolling row of tiles.
+component Shelf inherits VerticalLayout {
+    in property <string> title;
+    in property <[Tile]> tiles;
+    callback open(string, string);
+    spacing: 2px;
+    HorizontalLayout {
+        spacing: 6px;
+        Text { text: root.title; color: #b5b5b5; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+        Rectangle { horizontal-stretch: 1; }
+        Bevel { width: 24px; height: 20px; pad: 0px; icon: @image-url("icons/back.svg"); icon-size: 9px; enabled: flick.content-x < 0; clicked => { flick.content-x = min(0px, flick.content-x + flick.width * 0.8); } }
+        Bevel { width: 24px; height: 20px; pad: 0px; icon: @image-url("icons/forward.svg"); icon-size: 9px; enabled: flick.content-x > flick.width - row.preferred-width; clicked => { flick.content-x = max(flick.width - row.preferred-width, flick.content-x - flick.width * 0.8); } }
+    }
+    flick := Flickable {
+        height: 132px;
+        min-width: 100px;
+        max-width: 100000px;
+        horizontal-stretch: 1;
+        content-width: row.preferred-width;
+        animate content-x { duration: 260ms; easing: ease-out; }
+        row := HorizontalLayout {
+            spacing: 18px;
+            for t in root.tiles: TileView { tile: t; clicked => { root.open(t.kind, t.id); } }
+        }
+    }
+}
+
+// A column name in the list header: click to sort, again to reverse, a third time for the list's own order.
+component SortHead inherits Rectangle {
+    in property <string> text;
+    in property <string> sort-key;
+    in property <string> current;
+    in property <bool> desc;
+    in property <bool> enabled: true;
+    callback clicked(string);
+    property <bool> on: root.current == root.sort-key;
+    HorizontalLayout {
+        spacing: 4px; alignment: start;
+        Text { text: root.text; color: root.on ? #e6e6e6 : ta.has-hover && root.enabled ? #cfcfcf : #a5a5a5; font-size: 12px; vertical-alignment: center; }
+        if root.on: Text { text: root.desc ? "▼" : "▲"; color: #cfcfcf; font-size: 8px; vertical-alignment: center; }
+    }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(root.sort-key); } }
+}
+
+// Text in a song row that links somewhere (artist, album): brighter and underlined on hover.
+component LinkText inherits Rectangle {
+    in property <string> text;
+    in property <color> text-color;
+    callback clicked();
+    t := Text {
+        x: 0; width: min(self.preferred-width, root.width); height: root.height;
+        text: root.text; color: ta.has-hover ? #ffffff : root.text-color;
+        overflow: elide; vertical-alignment: center; font-size: Pal.font;
+    }
+    if ta.has-hover: Rectangle { x: 0; y: root.height / 2 + 7px; width: t.width; height: 1px; background: #ffffff; }
+    ta := TouchArea { x: 0; width: t.width; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component SideItem inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> selected;
+    in property <bool> playing;
+    in property <bool> drop-ok;           // whether tracks can be dropped here
+    callback clicked;
+    callback dropped(data-transfer);
+    pure callback accepts(data-transfer) -> bool;
+    height: 24px;
+    background: drop.has-drag ? #4c5f1c
+        : root.selected ? @linear-gradient(180deg, #5a5a5a 0%, #484848 100%)
+        : ta.has-hover ? #3d3d3d : transparent;
+    if root.selected: Rectangle { y: 0; height: 1px; background: #ffffff20; }
+    HorizontalLayout {
+        padding-left: 14px; padding-right: 10px; spacing: 8px;
+        if root.icon.width > 0: Rectangle {
+            width: 12px;
+            Image { source: root.icon; width: 12px; height: 12px; y: (parent.height - 12px) / 2; colorize: root.selected ? #ffffff : #9a9a9a; }
+        }
+        Text {
+            text: root.text; overflow: elide; vertical-alignment: center;
+            color: root.selected || drop.has-drag ? #ffffff : #c9c9c9; font-size: Pal.font;
+        }
+        if root.playing: Rectangle {
+            width: 13px;
+            Image { source: @image-url("icons/speaker.svg"); width: 13px; height: 13px; y: (parent.height - 13px) / 2; colorize: Pal.green; }
+        }
+    }
+    drop := DropArea {
+        enabled: root.drop-ok;
+        can-drop(e) => { root.accepts(e.data) ? DragAction.copy : DragAction.none }
+        dropped(e) => { root.dropped(e.data); DragAction.copy }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component TrackRow inherits Rectangle {
+    in property <Track> t;
+    in property <int> idx;
+    in property <bool> editable;
+    in property <data-transfer> payload;
+    in property <length> w-title; in property <length> w-artist; in property <length> w-album;
+    callback select(bool, bool);
+    callback play();
+    callback star();
+    callback dropped(data-transfer);
+    callback menu-play(); callback menu-add(); callback menu-remove(); callback menu-album(); callback menu-artist(); callback menu-spotify();
+    callback menu-queue(bool);
+    callback menu-select();               // the menu acts on this row (selects it unless it's already selected)
+    in property <bool> in-queue;          // a row of the Play Queue view (not the song playing)
+    pure callback accepts(data-transfer) -> int;
+    height: 24px;
+    background: root.t.selected ? @linear-gradient(180deg, #555555 0%, #454545 100%)
+        : Math.mod(root.idx, 2) == 0 ? Pal.row-a : Pal.row-b;
+    property <color> fg: root.t.now ? Pal.green : root.t.selected ? #ffffff : #cfcfcf;
+    Rectangle { y: parent.height - 1px; height: 1px; background: #212121; }
+    ContextMenuArea {
+        Menu {
+            MenuItem { title: "Play"; activated => { root.menu-select(); root.menu-play(); } }
+            MenuItem { title: "Play Next"; activated => { root.menu-select(); root.menu-queue(true); } }
+            MenuItem { title: "Add to Queue"; activated => { root.menu-select(); root.menu-queue(false); } }
+            MenuSeparator { }
+            MenuItem { title: root.t.starred ? "Unstar" : "Star"; activated => { root.menu-select(); root.star(); } }
+            MenuItem { title: "Add to playlist…"; activated => { root.menu-select(); root.menu-add(); } }
+            MenuItem { title: "Open Spotify"; activated => { root.menu-select(); root.menu-spotify(); } }
+            MenuItem { title: "Go to Artist"; activated => { root.menu-select(); root.menu-artist(); } }
+            MenuItem { title: "Go to Album"; activated => { root.menu-select(); root.menu-album(); } }
+            MenuItem { title: root.in-queue ? "Remove from Queue" : "Remove from this playlist"; enabled: root.editable || root.in-queue; activated => { root.menu-select(); root.menu-remove(); } }
+        }
+        DragArea {
+            allow-copy: true;
+            allow-move: root.editable;
+            data: root.payload;
+            drop := DropArea {
+                can-drop(e) => {
+                    root.accepts(e.data) == 2 ? DragAction.move
+                        : root.accepts(e.data) == 1 ? DragAction.copy : DragAction.none
+                }
+                dropped(e) => { root.dropped(e.data); e.proposed-action }
+            }
+            ta := TouchArea {
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && (e.button == PointerEventButton.left || e.button == PointerEventButton.right) {
+                        if !(e.button == PointerEventButton.right && root.t.selected) {
+                            root.select(e.modifiers.control, e.modifiers.shift);
+                        }
+                    }
+                }
+                double-clicked => { root.play(); }
+            }
+            HorizontalLayout {
+                padding-left: 12px;    // the main area's one left edge
+                padding-right: 16px;
+                spacing: 12px;
+                Rectangle {
+                    width: 12px;
+                    if root.t.now: Image {
+                        source: @image-url("icons/speaker.svg"); width: 13px; height: 13px;
+                        x: -1px; y: (parent.height - 13px) / 2; colorize: Pal.green;
+                    }
+                    if !root.t.now: Image {
+                        source: @image-url("icons/star.svg"); width: 12px; height: 12px;
+                        x: -3px;    // the glyph has 3px of air inside its box y: (parent.height - 12px) / 2;
+                        colorize: root.t.starred ? #f5c518 : star-ta.has-hover ? #9a9a9a : #555555;
+                    }
+                    star-ta := TouchArea { x: -8px; width: parent.width + 14px; mouse-cursor: pointer; clicked => { root.star(); } }
+                }
+                Text { width: root.w-title; text: root.t.title; color: root.fg; overflow: elide; vertical-alignment: center; font-size: Pal.font; }
+                LinkText { width: root.w-artist; text: root.t.artist; text-color: root.fg; clicked => { root.menu-artist(); } }
+                Text { width: 52px; text: root.t.time; color: root.fg; vertical-alignment: center; font-size: Pal.font; }
+                LinkText { width: root.w-album; text: root.t.album; text-color: root.fg; clicked => { root.menu-album(); } }
+                Text { horizontal-stretch: 1; text: root.t.added; color: root.t.now ? Pal.green : #9a9a9a; overflow: elide; vertical-alignment: center; font-size: Pal.font; }
+            }
+        }
+    }
+    if drop.has-drag: Rectangle { y: 0; height: 2px; background: Pal.green; }
+}
+
+export component AppWindow inherits Window {
+    title: "Glovebox";
+    preferred-width: 1280px;
+    preferred-height: 820px;
+    min-width: 900px;
+    min-height: 600px;
+    background: Pal.base;
+    default-font-family: "Noto Sans";
+    icon: @image-url("icons/app.png");
+
+    // ----- state set from Rust -----
+    in property <bool> logged-in;
+    in property <bool> demo;
+    in property <string> user-name;
+    in property <image> user-avatar;
+    in property <string> user-initial;
+    in property <string> login-status;
+    in-out property <string> client-id;
+    in property <[PlaylistItem]> playlists;
+    in property <string> view-id;              // "liked", "search", "queue" or a playlist id
+    in property <string> view-title;
+    in property <string> view-sub;
+    in property <string> view-desc;
+    in property <string> view-summary;
+    in property <image> view-cover;
+    in property <bool> view-editable;          // own playlist: can add/remove/reorder
+    in property <bool> view-is-playlist;
+    in property <bool> view-public;
+    in property <bool> view-more;              // more results can be loaded
+    in property <bool> view-loading;
+    in property <string> view-kind;            // "playlist", "album", "search", "liked", "queue"
+    in property <bool> view-context-only;      // Spotify won't list the songs; can still be played
+    in property <bool> view-can-save;
+    in property <bool> view-saved;
+    in property <string> search-query;
+    in property <bool> has-search;
+    in property <string> sort-col;             // "" = the list's own order
+    in property <bool> sort-desc;
+    in property <int> reveal-row;              // scroll the list to this row when reveal-seq changes
+    in property <int> reveal-seq;
+    changed reveal-seq => {
+        list.content-y = -max(0px, min(root.reveal-row * 24px - list.visible-height / 2 + 12px, list.content-height - list.visible-height));
+    }             // keep "Search Results" in the sidebar until the next search
+    in property <[Tile]> shelf-artists;
+    in property <[Tile]> shelf-albums;
+    in property <[Tile]> shelf-playlists;
+    in property <[Track]> tracks;
+    in property <int> sel-count;
+    in property <int> sel-version;
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    in property <string> playing-view-id;
+
+    in property <string> now-title;
+    in property <string> now-artist;
+    in property <string> now-album;
+    in property <image> now-cover;
+    in property <image> spotify-logo;          // Spotify's official logo (empty until the file is added)
+    in property <[image]> fs-covers;           // full screen: covers before and after the current one
+    in property <int> fs-center;               // index of the current song in fs-covers
+    in property <image> prev-cover;
+    in property <image> next-cover;
+    in property <string> prev-title;
+    in property <string> next-title;
+    in property <color> tint: #3a3a3a;
+    in property <bool> now-starred;
+    in property <bool> has-track;
+    in-out property <bool> playing;
+    in-out property <int> position-ms;
+    in property <int> duration-ms;
+    in property <bool> shuffle;
+    in property <bool> repeat;
+    in property <float> volume: 0.7;
+    in-out property <ArtMode> art-mode: ArtMode.sidebar;
+    in property <string> status;
+    in property <int> track-no;
+    in property <int> slot;                    // +1 / -1 on each track change, drives the slide animations
+    property <float> shown-slot: root.slot;
+    animate shown-slot { duration: 450ms; easing: cubic-bezier(0.2, 0.7, 0.2, 1.0); }
+    property <float> slide: root.shown-slot - root.slot;   // -1..1 while sliding, 0 at rest
+    // 0 = cover in the sidebar, 1 = cover in the player bar; animated, and a stand-in cover morphs between the two
+    property <float> mini-t: root.art-mode == ArtMode.mini ? 1 : 0;
+    animate mini-t { duration: 440ms; easing: cubic-bezier(0.35, 0.0, 0.2, 1.0); }
+    property <bool> morphing: root.mini-t > 0.002 && root.mini-t < 0.998 && root.art-mode != ArtMode.full && root.has-track;
+    property <bool> vol-flash;
+    // what the display shows (shared by the player bar and the full-screen unit)
+    property <string> display-title: root.vol-flash ? "VOLUME " + Math.round(root.volume * 30) : root.has-track ? root.now-title : "GLOVEBOX";
+    property <string> display-artist: root.has-track ? root.now-artist : "";
+    property <string> display-album: root.has-track ? root.now-album : "";
+    // where the sound is coming from: GLOVEBOX (Soloist on this computer) or the Connect device, e.g. IPHONE
+    property <string> display-device: !root.has-track ? "" : root.device-name == "This computer" ? "GLOVEBOX" : root.device-name.to-uppercase();
+    function change-volume(v: float) {
+        root.set-volume(v);
+        root.vol-flash = true;
+        vol-timer.running = false;
+        vol-timer.running = true;
+    }
+    in property <[DeviceItem]> devices;
+    in property <string> device-name: "This computer";
+    in property <string> devices-note;
+    in property <bool> devices-loading;
+    in property <string> soloist-stage;        // "key", "working", "pair", "error"
+    in property <string> soloist-msg;
+    in property <string> soloist-device;
+    in-out property <string> soloist-key;
+
+    // dialogs: "", "new", "rename", "desc", "delete", "add", "about"
+    in-out property <string> dialog;
+    in-out property <string> dialog-text;
+    in property <string> dialog-target;        // playlist id the dialog acts on
+
+    // ----- callbacks into Rust -----
+    callback login();
+    callback start-demo();
+    callback logout();
+    callback select-view(string);
+    callback go-back();
+    callback go-forward();
+    callback search(string);
+    callback queue-selected(bool);
+    callback choose-cover();                  // the open playlist
+    callback choose-new-cover();              // the New Playlist dialog
+    callback forget-new-cover();
+    in property <image> new-cover;
+    callback row-menu-select(int);
+    callback clear-queue();
+    callback jump(int);
+    callback open-spotify-now();
+    callback open-spotify-view();
+    callback open-spotify-row(int);
+    callback sort-by(string);
+    callback go-now-source();
+    callback go-now-artist();
+    callback go-now-album();
+    callback open-dashboard();
+    callback load-more();
+    callback row-select(int, bool, bool);
+    callback row-play(int);
+    callback row-star(int);
+    callback play-view();
+    callback toggle-play();
+    callback next();
+    callback prev();
+    callback seek(float);
+    callback set-volume(float);
+    callback toggle-shuffle();
+    callback toggle-repeat();
+    callback star-now();
+    callback set-art-mode(ArtMode);
+    callback track-ended();
+    callback create-playlist(string);
+    callback rename-playlist(string, string);
+    callback describe-playlist(string, string);
+    callback delete-playlist(string);
+    callback toggle-public();
+    callback open-dialog(string, string);      // kind, playlist id
+    callback add-selected-to(string);          // playlist id
+    callback remove-selected();
+    callback move-selected(int);               // -1 up, +1 down
+    callback drop-on-playlist(data-transfer, string);
+    callback drop-on-new(data-transfer);
+    callback drop-on-row(data-transfer, int);  // insert before row (row == len: at end)
+    callback key(string, bool, bool) -> bool;
+    callback open-devices();
+    callback open-item(string, string);        // kind, id
+    callback toggle-saved();
+    callback go-album(int);
+    callback go-artist(int);
+    callback refresh-devices();
+    callback pick-device(string);
+    callback soloist-key-page();
+    callback soloist-setup();
+    pure callback drag-payload(int, int) -> data-transfer;   // row, sel-version
+    pure callback payload-kind(data-transfer, string) -> int; // 0 none, 1 copy, 2 move
+    pure callback fmt-time(int) -> string;
+    pure callback ghost(string) -> string;
+
+    // column widths, shared by header and rows
+    property <length> table-w: list.visible-width;
+    property <length> flex-w: max(200px, root.table-w - 36px - 52px - 120px - 16px - 4 * 12px);
+    property <length> w-title: root.flex-w * 0.40;
+    property <length> w-artist: root.flex-w * 0.27;
+    property <length> w-album: root.flex-w * 0.33;
+
+    MenuBar {
+        Menu {
+            title: "File";
+            MenuItem { title: "New Playlist…"; enabled: root.logged-in || root.demo; activated => { root.open-dialog("new", ""); } }
+            MenuSeparator { }
+            MenuItem { title: root.logged-in || root.demo ? "Log Out" : "Log In"; activated => { if root.logged-in || root.demo { root.logout(); } else { root.login(); } } }
+        }
+        Menu {
+            title: "Edit";
+            MenuItem { title: "Add Selected to Playlist…"; enabled: root.sel-count > 0; activated => { root.open-dialog("add", ""); } }
+            MenuItem { title: "Remove Selected from Playlist"; enabled: root.sel-count > 0 && root.view-editable; activated => { root.remove-selected(); } }
+            MenuItem { title: "Move Selected Up"; enabled: root.sel-count > 0 && root.view-editable; activated => { root.move-selected(-1); } }
+            MenuItem { title: "Move Selected Down"; enabled: root.sel-count > 0 && root.view-editable; activated => { root.move-selected(1); } }
+        }
+        Menu {
+            title: "View";
+            MenuItem { title: "Cover in Sidebar"; checkable: true; checked: root.art-mode == ArtMode.sidebar; activated => { root.set-art-mode(ArtMode.sidebar); } }
+            MenuItem { title: "Cover in Player Bar"; checkable: true; checked: root.art-mode == ArtMode.mini; activated => { root.set-art-mode(ArtMode.mini); } }
+            MenuItem { title: "Full-Screen Cover"; checkable: true; checked: root.art-mode == ArtMode.full; activated => { root.set-art-mode(ArtMode.full); } }
+            MenuSeparator { }
+            MenuItem { title: "Play Queue"; activated => { root.select-view("queue"); } }
+        }
+        Menu {
+            title: "Playback";
+            MenuItem { title: root.playing ? "Pause" : "Play"; activated => { root.toggle-play(); } }
+            MenuItem { title: "Next"; activated => { root.next(); } }
+            MenuItem { title: "Previous"; activated => { root.prev(); } }
+            MenuSeparator { }
+            MenuItem { title: "Shuffle"; checkable: true; checked: root.shuffle; activated => { root.toggle-shuffle(); } }
+            MenuItem { title: "Repeat"; checkable: true; checked: root.repeat; activated => { root.toggle-repeat(); } }
+            MenuSeparator { }
+            MenuItem { title: "Play On…"; enabled: !root.demo; activated => { root.open-devices(); } }
+        }
+        Menu {
+            title: "Help";
+            MenuItem { title: "About Glovebox"; activated => { root.dialog = "about"; } }
+        }
+    }
+
+    Timer {
+        interval: 250ms;
+        running: root.playing && root.has-track;
+        triggered => {
+            root.position-ms = root.position-ms + 250;
+            if root.duration-ms > 0 && root.position-ms >= root.duration-ms {
+                root.position-ms = root.duration-ms;
+                if root.demo { root.track-ended(); }
+            }
+        }
+    }
+
+    keys := FocusScope {
+        x: 0; y: 0; width: root.width; height: root.height;
+        init => { self.focus(); }
+        key-pressed(e) => {
+            // back / forward: Alt+← / Alt+→ (Windows, Linux), ⌘[ / ⌘] (macOS)
+            if (e.modifiers.alt && e.text == Key.LeftArrow) || (e.modifiers.control && e.text == "[") { root.go-back(); return accept; }
+            if (e.modifiers.alt && e.text == Key.RightArrow) || (e.modifiers.control && e.text == "]") { root.go-forward(); return accept; }
+            if root.key(e.text, e.modifiers.control, e.modifiers.shift) { return accept; }
+            reject
+        }
+
+        VerticalLayout {
+            width: parent.width; height: parent.height;
+            // ---------------- toolbar ----------------
+            Rectangle {
+                height: 40px;
+                background: @linear-gradient(180deg, #4a4a4a 0%, #323232 100%);
+                Rectangle { y: 0; height: 1px; background: #5a5a5a; }
+                Rectangle { y: parent.height - 1px; height: 1px; background: #111111; }
+                HorizontalLayout {
+                    padding-left: 10px; padding-right: 12px; spacing: 10px;
+                    alignment: start;
+                    HorizontalLayout {
+                        padding-top: 8px; padding-bottom: 8px;
+                        Bevel { width: 30px; pad: 0px; icon: @image-url("icons/back.svg"); icon-size: 11px; enabled: root.can-back; border-radius: 0px; clicked => { root.go-back(); } }
+                        Bevel { width: 30px; pad: 0px; icon: @image-url("icons/forward.svg"); icon-size: 11px; enabled: root.can-forward; border-radius: 0px; clicked => { root.go-forward(); } }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        search := Field {
+                            width: 260px;
+                            placeholder: "Search";
+                            icon: @image-url("icons/search.svg");
+                            accepted(t) => { root.search(t); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    padding-right: 12px; spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        // profile picture, or the first letter of the name on a plain tile
+                        Rectangle {
+                            width: 22px; height: 22px; border-radius: 3px;
+                            clip: true;
+                            background: @linear-gradient(180deg, #6f8f8a 0%, #3f5a56 100%);
+                            if root.user-avatar.width == 0: Text {
+                                text: root.user-initial;
+                                color: #ffffff; font-size: 12px; font-weight: 700;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                            if root.user-avatar.width > 0: Image { source: root.user-avatar; width: 100%; height: 100%; image-fit: cover; }
+                            Rectangle { border-radius: 3px; border-width: 1px; border-color: #111111; }
+                        }
+                    }
+                    Text { text: root.demo ? "Demo mode" : root.user-name; color: #d0d0d0; vertical-alignment: center; font-size: Pal.font; }
+                }
+            }
+
+            HorizontalLayout {
+                // ---------------- sidebar ----------------
+                Rectangle {
+                    width: 220px;
+                    background: Pal.panel;
+                    Rectangle { x: parent.width - 1px; width: 1px; background: #141414; }
+                    VerticalLayout {
+                        Flickable {
+                            vertical-stretch: 1;
+                            min-height: 60px;
+                            max-height: 100000px;
+                            content-height: side-list.preferred-height;
+                            side-list := VerticalLayout {
+                                padding-bottom: 8px;
+                                HorizontalLayout { padding-left: 14px; SideHeader { text: "MAIN"; } }
+                                if root.has-search: SideItem {
+                                    text: "Search Results"; icon: @image-url("icons/search.svg");
+                                    selected: root.view-id == "search";
+                                    clicked => { root.select-view("search-results"); }
+                                }
+                                SideItem {
+                                    text: "Play Queue"; icon: @image-url("icons/queue.svg");
+                                    selected: root.view-id == "queue";
+                                    drop-ok: true;
+                                    accepts(d) => { root.payload-kind(d, "queue") > 0 }
+                                    dropped(d) => { root.drop-on-playlist(d, "queue"); }
+                                    clicked => { root.select-view("queue"); }
+                                }
+                                HorizontalLayout { padding-left: 14px; SideHeader { text: "COLLECTION"; } }
+                                SideItem {
+                                    text: "Liked Songs"; icon: @image-url("icons/star.svg");
+                                    selected: root.view-id == "liked";
+                                    playing: root.playing-view-id == "liked";
+                                    drop-ok: true;
+                                    accepts(d) => { root.payload-kind(d, "liked") > 0 }
+                                    dropped(d) => { root.drop-on-playlist(d, "liked"); }
+                                    clicked => { root.select-view("liked"); }
+                                }
+                                Rectangle { height: 17px; Rectangle { y: 8px; height: 1px; background: #262626; } Rectangle { y: 9px; height: 1px; background: #444444; } }
+                                SideItem {
+                                    text: "+ New Playlist";
+                                    drop-ok: true;
+                                    accepts(d) => { root.payload-kind(d, "new") > 0 }
+                                    dropped(d) => { root.drop-on-new(d); }
+                                    clicked => { root.open-dialog("new", ""); }
+                                }
+                                for p in root.playlists: ContextMenuArea {
+                                    height: 24px;
+                                    Menu {
+                                        MenuItem { title: "Play"; activated => { root.select-view(p.id); root.play-view(); } }
+                                        MenuItem { title: "Rename…"; enabled: p.owned; activated => { root.open-dialog("rename", p.id); } }
+                                        MenuItem { title: "Edit Description…"; enabled: p.owned; activated => { root.open-dialog("desc", p.id); } }
+                                        MenuSeparator { }
+                                        MenuItem { title: p.owned ? "Delete Playlist…" : "Remove from Library…"; activated => { root.open-dialog("delete", p.id); } }
+                                    }
+                                    SideItem {
+                                        width: 100%; height: 100%;
+                                        text: p.name;
+                                        selected: root.view-id == p.id;
+                                        playing: root.playing-view-id == p.id;
+                                        drop-ok: p.owned;
+                                        accepts(d) => { root.payload-kind(d, p.id) > 0 }
+                                        dropped(d) => { root.drop-on-playlist(d, p.id); }
+                                        clicked => { root.select-view(p.id); }
+                                    }
+                                }
+                            }
+                        }
+                        // ----- Spotify attribution bar: always shown with a song; the cover below it can move into the player bar -----
+                        if root.has-track: Rectangle {
+                            height: 30px;
+                            background: @linear-gradient(180deg, #2e2e2e 0%, #232323 100%);
+                            Rectangle { y: 0; height: 1px; background: #111111; }
+                            Rectangle { y: 1px; height: 1px; background: #ffffff10; }
+                            HorizontalLayout {
+                                padding-left: 10px; padding-right: 5px; spacing: 4px;
+                                SpotifyLink { logo: root.spotify-logo; logo-h: 21px; arrow: false; label-size: 9px; clicked => { root.open-spotify-now(); } }
+                                Rectangle { horizontal-stretch: 1; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        spacing: 2px;
+                                        if root.art-mode == ArtMode.sidebar: Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/tobar.svg"); icon-size: 12px; clicked => { root.set-art-mode(ArtMode.mini); } }
+                                        if root.art-mode != ArtMode.sidebar: Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/tosidebar.svg"); icon-size: 12px; clicked => { root.set-art-mode(ArtMode.sidebar); } }
+                                        Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/fullscreen.svg"); icon-size: 12px; clicked => { root.set-art-mode(ArtMode.full); } }
+                                    }
+                                }
+                            }
+                        }
+                        // ----- cover docked at the bottom of the sidebar; slides down behind the bar when minimized -----
+                        side-dock := Rectangle {
+                            property <float> open: root.art-mode == ArtMode.sidebar && root.has-track ? 1 : 0;
+                            animate open { duration: 440ms; easing: cubic-bezier(0.35, 0.0, 0.2, 1.0); }
+                            height: 220px * self.open;
+                            clip: true;
+                            Rectangle {
+                            y: 0; height: 220px;
+                            opacity: root.morphing ? 0 : 1;
+                            Rectangle {
+                                y: 0; width: 220px; height: 220px; clip: true;
+                                background: #1c1c1c;
+                                // previous / current / next slide sideways when the track changes
+                                Cover { x: (-1 - root.slide) * 220px; width: 220px; height: 220px; border-radius: 4px; source: root.prev-cover; tint: root.tint; }
+                                Cover { x: (0 - root.slide) * 220px; width: 220px; height: 220px; border-radius: 4px; source: root.now-cover; tint: root.tint; }
+                                Cover { x: (1 - root.slide) * 220px; width: 220px; height: 220px; border-radius: 4px; source: root.next-cover; tint: root.tint; }
+                                TouchArea { double-clicked => { root.set-art-mode(ArtMode.full); } }
+                            }
+                            }
+                        }
+                    }
+                }
+
+                // ---------------- main area ----------------
+                main := Rectangle {
+                    background: Pal.base;
+                    VerticalLayout {
+                        // search results: albums and playlists
+                        if root.view-kind == "search": Rectangle {
+                            vertical-stretch: 0;
+                            height: self.preferred-height;
+                            background: @linear-gradient(180deg, #3b3b3b 0%, #2c2c2c 100%);
+                            Rectangle { y: parent.height - 1px; height: 1px; background: #111111; }
+                            VerticalLayout {
+                                padding-left: 12px; padding-right: 16px; padding-top: 12px; padding-bottom: 8px;
+                                spacing: 8px;
+                                Text { text: "Results for “" + root.search-query + "”"; color: #ffffff; font-size: 20px; font-weight: 700; overflow: elide; }
+                                if root.shelf-artists.length > 0: Shelf { title: "Artists"; tiles: root.shelf-artists; open(k, id) => { root.open-item(k, id); } }
+                                if root.shelf-albums.length > 0: Shelf { title: "Albums"; tiles: root.shelf-albums; open(k, id) => { root.open-item(k, id); } }
+                                if root.shelf-playlists.length > 0: Shelf { title: "Playlists"; tiles: root.shelf-playlists; open(k, id) => { root.open-item(k, id); } }
+                                if root.view-loading && root.shelf-albums.length == 0 && root.shelf-artists.length == 0: Text { text: "Searching…"; color: #8d8d8d; font-size: 12px; }
+                                Text { text: "Songs"; color: #b5b5b5; font-size: 12px; font-weight: 700; }
+                            }
+                        }
+                        // header
+                        if root.view-kind != "search": Rectangle {
+                            height: 148px;
+                            background: @linear-gradient(180deg, #3b3b3b 0%, #2c2c2c 100%);
+                            Rectangle { y: parent.height - 1px; height: 1px; background: #111111; }
+                            HorizontalLayout {
+                                padding-top: 14px; padding-bottom: 14px; padding-left: 12px; padding-right: 16px; spacing: 16px;
+                                Cover {
+                                    width: 120px; height: 120px;
+                                    source: root.view-cover; tint: #444444;
+                                    border-radius: 4px;
+                                    drop-shadow-blur: 6px; drop-shadow-color: #00000099;
+                                    // your own playlist: hover to choose a new picture from this computer
+                                    if root.view-editable && root.view-is-playlist: Rectangle {
+                                        border-radius: 4px;
+                                        background: cover-ta.has-hover ? #000000a8 : transparent;
+                                        animate background { duration: 120ms; }
+                                        VerticalLayout {
+                                            alignment: center; spacing: 6px;
+                                            opacity: cover-ta.has-hover ? 1 : 0;
+                                            animate opacity { duration: 120ms; }
+                                            Image { source: @image-url("icons/edit.svg"); width: 20px; height: 20px; colorize: #ffffff; x: (parent.width - self.width) / 2; }
+                                            Text { text: "Choose Picture…"; color: #ffffff; font-size: 12px; horizontal-alignment: center; }
+                                        }
+                                        cover-ta := TouchArea { mouse-cursor: pointer; clicked => { root.choose-cover(); } }
+                                    } drop-shadow-offset-y: 2px;
+                                }
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    Text { text: root.view-title; color: #ffffff; font-size: 26px; font-weight: 700; overflow: elide; }
+                                    Text { text: root.view-sub; color: Pal.dim; font-size: Pal.font; overflow: elide; }
+                                    Text { text: root.view-desc; color: Pal.faint; font-size: 12px; overflow: elide; }
+                                    Rectangle { vertical-stretch: 1; }
+                                    HorizontalLayout {
+                                        spacing: 6px; alignment: start;
+                                        Bevel { text: "Play"; icon: @image-url("icons/play.svg"); icon-size: 10px; enabled: root.tracks.length > 0 || root.view-context-only; clicked => { root.play-view(); } }
+                                        if root.view-id == "queue": Bevel { text: "Clear Queue"; enabled: root.tracks.length > 1; clicked => { root.clear-queue(); } }
+                                        if root.view-editable: Bevel { text: "Rename…"; icon: @image-url("icons/edit.svg"); clicked => { root.open-dialog("rename", root.view-id); } }
+                                        if root.view-editable: Bevel { text: "Description…"; clicked => { root.open-dialog("desc", root.view-id); } }
+                                        if root.view-is-playlist && root.view-editable: Bevel { text: "Delete…"; icon: @image-url("icons/trash.svg"); clicked => { root.open-dialog("delete", root.view-id); } }
+                                        if root.view-can-save: Bevel {
+                                            text: root.view-saved ? "In Your Library" : "Add to Library";
+                                            icon: root.view-saved ? @image-url("icons/star.svg") : @image-url("icons/plus.svg");
+                                            icon-color: root.view-saved ? #f5c518 : Pal.text;
+                                            on: root.view-saved;
+                                            clicked => { root.toggle-saved(); }
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: end; spacing: 6px;
+                                    if root.view-kind != "queue" && root.view-kind != "search" && root.view-id != "": HorizontalLayout {
+                                        alignment: end;
+                                        SpotifyLink { logo: root.spotify-logo; logo-h: 22px; clicked => { root.open-spotify-view(); } }
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                    if root.view-editable: HorizontalLayout {
+                                        spacing: 8px; alignment: end;
+                                        Text { text: "Public"; color: Pal.dim; vertical-alignment: center; font-size: Pal.font; }
+                                        LedToggle { width: 34px; height: 30px; lit: root.view-public; icon: @image-url("icons/note.svg"); icon-size: 11px; clicked => { root.toggle-public(); } }
+                                    }
+                                    Text { text: root.view-summary; color: Pal.faint; font-size: 12px; horizontal-alignment: right; }
+                                }
+                            }
+                        }
+                        // an artist's albums and singles
+                        if root.view-kind == "artist" && root.shelf-albums.length > 0: Rectangle {
+                            vertical-stretch: 0;
+                            height: self.preferred-height;
+                            background: #2c2c2c;
+                            Rectangle { y: parent.height - 1px; height: 1px; background: #111111; }
+                            VerticalLayout {
+                                padding-left: 12px; padding-right: 16px; padding-top: 8px; padding-bottom: 6px;
+                                Shelf { title: "Albums and Singles"; tiles: root.shelf-albums; open(k, id) => { root.open-item(k, id); } }
+                            }
+                        }
+                        // selection toolbar
+                        Rectangle {
+                            height: 32px;
+                            background: #2f2f2f;
+                            Rectangle { y: parent.height - 1px; height: 1px; background: #1a1a1a; }
+                            HorizontalLayout {
+                                padding-left: 12px; padding-right: 16px; spacing: 6px; alignment: start;
+                                VerticalLayout { alignment: center;
+                                    Bevel { text: "Add to Playlist…"; icon: @image-url("icons/plus.svg"); enabled: root.sel-count > 0; clicked => { root.open-dialog("add", ""); } }
+                                }
+                                if root.view-editable || root.view-id == "queue": VerticalLayout { alignment: center;
+                                    Bevel { text: "Remove"; icon: @image-url("icons/minus.svg"); enabled: root.sel-count > 0; clicked => { root.remove-selected(); } }
+                                }
+                                if root.view-editable: VerticalLayout { alignment: center;
+                                    Bevel { width: 28px; pad: 0px; icon: @image-url("icons/up.svg"); enabled: root.sel-count > 0; clicked => { root.move-selected(-1); } }
+                                }
+                                if root.view-editable: VerticalLayout { alignment: center;
+                                    Bevel { width: 28px; pad: 0px; icon: @image-url("icons/down.svg"); enabled: root.sel-count > 0; clicked => { root.move-selected(1); } }
+                                }
+                                Text {
+                                    text: root.sel-count == 0 ? (root.view-editable ? "Drag songs to reorder, or onto a playlist in the sidebar." : "Drag songs onto a playlist in the sidebar to add them.")
+                                        : root.sel-count == 1 ? "1 song selected" : root.sel-count + " songs selected";
+                                    color: #7d7d7d; font-size: 12px; vertical-alignment: center;
+                                }
+                            }
+                        }
+                        // column header
+                        Rectangle {
+                            height: 22px;
+                            background: @linear-gradient(180deg, #444444 0%, #363636 100%);
+                            Rectangle { y: parent.height - 1px; height: 1px; background: #111111; }
+                            HorizontalLayout {
+                                width: root.table-w;
+                                x: 0;
+                                padding-left: 12px; padding-right: 16px;
+                                spacing: 12px;
+                                Rectangle { width: 12px;
+                                    Image { source: @image-url("icons/star.svg"); width: 11px; height: 11px; x: -1px; y: (parent.height - 11px) / 2; colorize: #8a8a8a; }
+                                }
+                                SortHead { width: root.w-title; text: "Track"; sort-key: "title"; current: root.sort-col; desc: root.sort-desc; enabled: root.view-id != "queue"; clicked(c) => { root.sort-by(c); } }
+                                SortHead { width: root.w-artist; text: "Artist"; sort-key: "artist"; current: root.sort-col; desc: root.sort-desc; enabled: root.view-id != "queue"; clicked(c) => { root.sort-by(c); } }
+                                SortHead { width: 52px; text: "Time"; sort-key: "time"; current: root.sort-col; desc: root.sort-desc; enabled: root.view-id != "queue"; clicked(c) => { root.sort-by(c); } }
+                                SortHead { width: root.w-album; text: "Album"; sort-key: "album"; current: root.sort-col; desc: root.sort-desc; enabled: root.view-id != "queue"; clicked(c) => { root.sort-by(c); } }
+                                SortHead { horizontal-stretch: 1; text: "Added"; sort-key: "added"; current: root.sort-col; desc: root.sort-desc; enabled: root.view-id != "queue"; clicked(c) => { root.sort-by(c); } }
+                            }
+                        }
+                        Rectangle {
+                            vertical-stretch: 1;
+                            list := ListView {
+                                // fetch the next chunk once you've scrolled past the middle of what's loaded
+                                property <bool> want-more: root.view-more && !root.view-loading
+                                    && (-self.content-y + self.visible-height > root.tracks.length * 24px * 0.5);   // rows are 24px
+                                changed want-more => {
+                                    if self.want-more { root.load-more(); }
+                                }
+                                for t[i] in root.tracks: TrackRow {
+                                    t: t; idx: i;
+                                    editable: root.view-editable;
+                                    w-title: root.w-title; w-artist: root.w-artist; w-album: root.w-album;
+                                    payload: root.drag-payload(i, root.sel-version);
+                                    accepts(d) => { root.payload-kind(d, "row:" + root.view-id) }
+                                    dropped(d) => { root.drop-on-row(d, i); }
+                                    select(c, s) => { keys.focus(); root.row-select(i, c, s); }
+                                    play => { root.row-play(i); }
+                                    star => { root.row-star(i); }
+                                    menu-play => { root.row-play(i); }
+                                    menu-add => { root.open-dialog("add", ""); }
+                                    menu-remove => { root.remove-selected(); }
+                                    menu-album => { root.go-album(i); }
+                                    menu-artist => { root.go-artist(i); }
+                                    menu-spotify => { root.open-spotify-row(i); }
+                                    menu-queue(next) => { root.queue-selected(next); }
+                                    menu-select => { root.row-menu-select(i); }
+                                    in-queue: root.view-id == "queue" && i > 0;
+                                }
+                            }
+                            if root.view-loading && root.tracks.length > 0: Text {
+                                y: parent.height - 24px; x: parent.width - self.width - 14px; height: 20px;
+                                text: "Loading more…"; color: #8d8d8d; font-size: 11px;
+                            }
+                            // empty-space drop target: append at the end
+                            if root.view-editable: Rectangle {
+                                y: min(parent.height, root.tracks.length * 24px);
+                                height: max(0px, parent.height - self.y);
+                                end-drop := DropArea {
+                                    can-drop(e) => { root.payload-kind(e.data, "row:" + root.view-id) == 2 ? DragAction.move : root.payload-kind(e.data, "row:" + root.view-id) == 1 ? DragAction.copy : DragAction.none }
+                                    dropped(e) => { root.drop-on-row(e.data, root.tracks.length); e.proposed-action }
+                                }
+                                if end-drop.has-drag: Rectangle { y: 0; height: 2px; background: Pal.green; }
+                            }
+                            if root.tracks.length == 0: Text {
+                                text: root.view-loading ? "Loading…"
+                                    : root.view-context-only ? "Spotify only lets apps list the songs of playlists you own.\nPress Play to play the whole playlist."
+                                    : root.view-id == "queue" ? "Nothing queued. Play a playlist to fill the queue."
+                                    : root.view-kind == "search" ? "No songs found."
+                                    : root.view-id == "" ? "" : "No songs here yet. Drag songs onto this playlist in the sidebar.";
+                                color: #7d7d7d; font-size: Pal.font;
+                                horizontal-alignment: center; vertical-alignment: center;
+                            }
+                        }
+                    }
+                    if root.status != "": Rectangle {
+                        opacity: 0;
+                        animate opacity { duration: 200ms; }
+                        property <length> rise: 10px;
+                        animate rise { duration: 260ms; easing: cubic-bezier(0.2, 0.7, 0.2, 1.0); }
+                        init => { self.opacity = 1; self.rise = 0px; }
+                        x: parent.width - self.width - 16px; y: parent.height - self.height - 14px + self.rise;
+                        width: status-text.preferred-width + 24px; height: 28px;
+                        border-radius: 4px; border-width: 1px; border-color: #111111;
+                        background: @linear-gradient(180deg, #505050 0%, #3a3a3a 100%);
+                        drop-shadow-blur: 8px; drop-shadow-color: #000000a0;
+                        status-text := Text { text: root.status; color: #f0f0f0; font-size: 12px; vertical-alignment: center; }
+                    }
+                }
+            }
+
+            // ---------------- player bar: a car stereo ----------------
+            Rectangle {
+                height: 86px;
+                background: #26282b;
+                Image { source: @image-url("tex/faceplate.png"); width: 100%; height: 100%; image-fit: fill; }
+                Rectangle { y: 0; height: 1px; background: #050505; }
+                Rectangle { y: 1px; height: 1px; background: #ffffff2a; }
+                Rectangle { y: parent.height - 1px; height: 1px; background: #000000; }
+                HorizontalLayout {
+                    // transport, sitting under the cover
+                    transport := Rectangle {
+                        property <float> mini: root.mini-t;
+                        width: 220px + 32px * self.mini;
+                        // the cover's colour glows faintly through the metal
+                        Rectangle { background: root.has-track ? @linear-gradient(180deg, root.tint.with-alpha(0.22) 0%, root.tint.with-alpha(0.0) 100%) : transparent; }
+                        // screws
+                        for sx in [7px, parent.width - 13px]: Screw { x: sx; y: parent.height / 2 - 3px; }
+                        Rectangle { x: parent.width - 2px; width: 1px; background: #0a0a0a; }
+                        Rectangle { x: parent.width - 1px; width: 1px; background: #ffffff14; }
+                        HorizontalLayout {
+                            padding-left: 37px - 17px * transport.mini;
+                            alignment: start;
+                            // the small cover rises up out of the bar when the big one is minimized
+                            Rectangle {
+                                width: 65px * transport.mini;
+                                clip: true;
+                                Rectangle {
+                                    x: 0; y: (parent.height - 56px) / 2;
+                                    width: 56px; height: 56px;
+                                    opacity: root.morphing ? 0 : 1;
+                                    border-radius: 4px; background: #000000;
+                                    drop-shadow-blur: 5px; drop-shadow-color: #000000c0; drop-shadow-offset-y: 1px;
+                                    Rectangle {
+                                        width: 56px; height: 56px; clip: true; border-radius: 4px;
+                                        background: #1c1c1c;
+                                        Cover { x: (-1 - root.slide) * 56px; width: 56px; height: 56px; border-radius: 4px; source: root.prev-cover; tint: root.tint; }
+                                        Cover { x: (0 - root.slide) * 56px; width: 56px; height: 56px; border-radius: 4px; source: root.now-cover; tint: root.tint; }
+                                        Cover { x: (1 - root.slide) * 56px; width: 56px; height: 56px; border-radius: 4px; source: root.next-cover; tint: root.tint; }
+                                    }
+                                    TouchArea { mouse-cursor: pointer; clicked => { root.set-art-mode(ArtMode.full); } }
+                                }
+                            }
+                            Transport { playing: root.playing; prev => { root.prev(); } play => { root.toggle-play(); } next => { root.next(); } }
+                        }
+                    }
+
+                    // the display window
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        padding-left: 10px; padding-right: 11px; padding-top: 10px; padding-bottom: 10px;
+                        Vfd {
+                            playing: root.playing; has-track: root.has-track;
+                            title: root.display-title; artist: root.display-artist; album: root.display-album; device: root.display-device;
+                            title-clicked => { root.go-now-source(); }
+                            artist-clicked => { root.go-now-artist(); }
+                            album-clicked => { root.go-now-album(); }
+                            position-ms: root.position-ms; duration-ms: root.duration-ms; track-no: root.track-no;
+                            shuffle: root.shuffle; repeat: root.repeat;
+                            fmt-time(ms) => { root.fmt-time(ms) }
+                            ghost(t) => { root.ghost(t) }
+                            seek(v) => { root.seek(v); }
+                        }
+                    }
+
+                    // keys and the volume knob, on one line with their labels on one baseline
+                    KeyBank {
+                        horizontal-stretch: 0;
+                        padding-right: 8px;
+                        starred: root.now-starred; has-track: root.has-track; shuffle: root.shuffle; repeat: root.repeat;
+                        remote: root.device-name != "This computer"; volume: root.volume;
+                        like => { root.star-now(); }
+                        toggle-shuffle => { root.toggle-shuffle(); }
+                        toggle-repeat => { root.toggle-repeat(); }
+                        source => { root.open-devices(); }
+                        volume-changed(v) => { root.change-volume(v); }
+                    }
+                }
+                vol-timer := Timer {
+                    interval: 1500ms; running: false;
+                    triggered => { root.vol-flash = false; self.running = false; }
+                }
+            }
+        }
+    }
+
+    // ---------------- the cover shrinking into the bar (or growing back) ----------------
+    if root.morphing: Rectangle {
+        property <float> t: root.mini-t;
+        property <length> bar-top: root.height - 86px;
+        x: 21px * self.t;
+        y: (self.bar-top - 220px) * (1 - self.t) + (self.bar-top + 16px) * self.t;
+        width: 220px - 166px * self.t; height: self.width;
+        background: root.tint;
+        clip: true;
+        drop-shadow-blur: 10px; drop-shadow-color: #00000090; drop-shadow-offset-y: 3px;
+        Cover { width: 100%; height: 100%; source: root.now-cover; tint: root.tint; }
+    }
+
+    // ---------------- full-screen cover (fades and zooms in; covers slide like a carousel) ----------------
+    full-layer := Rectangle {
+        property <float> on: root.art-mode == ArtMode.full ? 1 : 0;
+        animate on { duration: 340ms; easing: cubic-bezier(0.2, 0.7, 0.2, 1.0); }
+        x: 0; y: 0; width: root.width; height: root.height;
+        visible: self.on > 0.005;
+        opacity: self.on;
+        background: @linear-gradient(180deg, root.tint.darker(0.35) 0%, #0e0e0e 75%);
+        animate background { duration: 450ms; }
+        property <float> zoom: 0.9 + 0.1 * self.on;
+        property <length> big: max(160px, min(self.height - 290px, self.width * 0.42)) * self.zoom;
+        property <length> side: self.big * 0.5;
+        property <length> top: 44px + (1 - self.on) * 30px;
+        TouchArea { }   // swallow clicks behind
+        for c[i] in root.fs-covers: FsCover {
+            off: i - root.fs-center - root.slide; source: c;
+            big: parent.big; side: parent.side; stage-w: parent.width; top: parent.top;
+            clicked => { root.jump(i - root.fs-center); }
+        }
+        // attribution: Spotify's logo and a link back, away from the artwork
+        SpotifyLink { x: 18px; y: 10px; height: 34px; z: 500; logo: root.spotify-logo; logo-h: 24px; clicked => { root.open-spotify-now(); } }
+        // the whole stereo unit: display on top, every button underneath, on one faceplate
+        unit := Rectangle {
+            width: min(parent.width - 80px, 760px);
+            height: unit-col.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: parent.top + parent.big + 28px;
+            border-radius: 7px;
+            background: #26282b;
+            clip: true;
+            drop-shadow-blur: 26px; drop-shadow-color: #000000c0; drop-shadow-offset-y: 8px;
+            Image { source: @image-url("tex/faceplate.png"); width: 100%; height: 100%; image-fit: fill; }
+            // the cover's colour glows faintly through the metal
+            Rectangle { background: root.has-track ? @linear-gradient(180deg, root.tint.with-alpha(0.16) 0%, root.tint.with-alpha(0.0) 70%) : transparent; }
+            // bevelled edges: lit on top, shadowed below
+            Rectangle { border-radius: 7px; border-width: 1px; border-color: #000000; }
+            Rectangle { x: 6px; y: 1px; width: parent.width - 12px; height: 1px; background: #ffffff30; }
+            Rectangle { x: 6px; y: parent.height - 2px; width: parent.width - 12px; height: 1px; background: #00000080; }
+            Screw { x: 8px; y: 8px; }
+            Screw { x: unit.width - 14px; y: 8px; }
+            Screw { x: 8px; y: unit.height - 14px; }
+            Screw { x: unit.width - 14px; y: unit.height - 14px; }
+            unit-col := VerticalLayout {
+                padding-left: 26px; padding-right: 26px; padding-top: 18px; padding-bottom: 14px;
+                spacing: 12px;
+                Vfd {
+                    height: 66px;
+                    playing: root.playing; has-track: root.has-track;
+                    title: root.display-title; artist: root.display-artist; album: root.display-album; device: root.display-device;
+                    title-clicked => { root.go-now-source(); }
+                    artist-clicked => { root.go-now-artist(); }
+                    album-clicked => { root.go-now-album(); }
+                    position-ms: root.position-ms; duration-ms: root.duration-ms; track-no: root.track-no;
+                    shuffle: root.shuffle; repeat: root.repeat;
+                    fmt-time(ms) => { root.fmt-time(ms) }
+                    ghost(t) => { root.ghost(t) }
+                    seek(v) => { root.seek(v); }
+                }
+                // a groove in the metal between the display and the buttons
+                Rectangle {
+                    height: 2px;
+                    Rectangle { height: 1px; y: 0; background: #00000070; }
+                    Rectangle { height: 1px; y: 1px; background: #ffffff14; }
+                }
+                HorizontalLayout {
+                    spacing: 0px;
+                    Transport { playing: root.playing; prev => { root.prev(); } play => { root.toggle-play(); } next => { root.next(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    KeyBank {
+                        starred: root.now-starred; has-track: root.has-track; shuffle: root.shuffle; repeat: root.repeat;
+                        remote: root.device-name != "This computer"; volume: root.volume;
+                        like => { root.star-now(); }
+                        toggle-shuffle => { root.toggle-shuffle(); }
+                        toggle-repeat => { root.toggle-repeat(); }
+                        source => { root.open-devices(); }
+                        volume-changed(v) => { root.change-volume(v); }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            x: parent.width - self.width - 14px; y: 12px; width: 2 * 32px + 6px; height: 28px;
+            spacing: 6px;
+            Bevel { width: 32px; height: 28px; pad: 0px; icon: @image-url("icons/tobar.svg"); icon-size: 14px; clicked => { root.set-art-mode(ArtMode.mini); } }
+            Bevel { width: 32px; height: 28px; pad: 0px; icon: @image-url("icons/close.svg"); icon-size: 12px; clicked => { root.set-art-mode(ArtMode.sidebar); } }
+        }
+        Text { x: 18px; y: parent.height - 28px; text: "Esc to leave full screen"; color: #ffffff50; font-size: 12px; }
+    }
+
+    // ---------------- dialogs ----------------
+    if root.dialog != "": Rectangle {
+        x: 0; y: 0; width: root.width; height: root.height;
+        background: #00000090;
+        opacity: 0;
+        animate opacity { duration: 160ms; easing: ease-out; }
+        property <length> drop: 16px;
+        animate drop { duration: 220ms; easing: cubic-bezier(0.2, 0.7, 0.2, 1.0); }
+        init => { self.opacity = 1; self.drop = 0px; }
+        TouchArea { clicked => { root.dialog = ""; } }
+        Rectangle {
+            width: root.dialog == "about" || root.dialog == "devices" || root.dialog == "soloist" ? 460px : 380px;
+            height: dlg.preferred-height;
+            x: (parent.width - self.width) / 2; y: max(40px, (parent.height - self.height) / 2 - 40px) + parent.drop;
+            border-radius: 5px; border-width: 1px; border-color: #0c0c0c;
+            background: @linear-gradient(180deg, #4a4a4a 0%, #333333 100%);
+            drop-shadow-blur: 24px; drop-shadow-color: #000000c0;
+            TouchArea { }
+            dlg := VerticalLayout {
+                padding: 18px; spacing: 12px;
+                Text {
+                    text: root.dialog == "new" ? "New playlist"
+                        : root.dialog == "rename" ? "Rename playlist"
+                        : root.dialog == "desc" ? "Playlist description"
+                        : root.dialog == "delete" ? "Delete playlist?"
+                        : root.dialog == "add" ? "Add " + root.sel-count + (root.sel-count == 1 ? " song" : " songs") + " to…"
+                        : root.dialog == "devices" ? "Play on"
+                        : root.dialog == "soloist" ? "Play on this computer"
+                        : "About Glovebox";
+                    color: #ffffff; font-size: 16px; font-weight: 700;
+                }
+                if root.dialog == "new": HorizontalLayout {
+                    spacing: 12px;
+                    // the picture: click to choose one from this computer
+                    Rectangle {
+                        width: 72px; height: 72px;
+                        border-radius: 4px; clip: true;
+                        background: #2a2a2a;
+                        border-width: 1px; border-color: newpic-ta.has-hover ? #8a8a8a : #1a1a1a;
+                        if root.new-cover.width > 0: Image { source: root.new-cover; width: 100%; height: 100%; image-fit: cover; }
+                        if root.new-cover.width == 0: VerticalLayout {
+                            alignment: center; spacing: 3px;
+                            Image { source: @image-url("icons/plus.svg"); width: 14px; height: 14px; colorize: #9a9a9a; x: (parent.width - self.width) / 2; }
+                            Text { text: "Picture"; color: #9a9a9a; font-size: 11px; horizontal-alignment: center; }
+                        }
+                        newpic-ta := TouchArea { mouse-cursor: pointer; clicked => { root.choose-new-cover(); } }
+                    }
+                    VerticalLayout {
+                        alignment: center; spacing: 6px;
+                        Field {
+                            text <=> root.dialog-text;
+                            placeholder: "Playlist name";
+                            init => { self.focus(); }
+                            accepted => { ok.clicked(); }
+                        }
+                        Text { text: "Click the square to add a picture from this computer (optional)."; color: #9a9a9a; font-size: 11px; wrap: word-wrap; }
+                    }
+                }
+                if root.dialog == "rename" || root.dialog == "desc": Field {
+                    text <=> root.dialog-text;
+                    placeholder: root.dialog == "desc" ? "Description" : "Playlist name";
+                    init => { self.focus(); }
+                    accepted => { ok.clicked(); }
+                }
+                if root.dialog == "delete": Text {
+                    text: "“" + root.dialog-text + "” will be removed from your library. Spotify keeps deleted playlists recoverable for a while from your account page.";
+                    color: #d0d0d0; wrap: word-wrap; font-size: Pal.font;
+                }
+                if root.dialog == "add": Rectangle {
+                    height: min(320px, (root.playlists.length + 2) * 26px);
+                    border-width: 1px; border-color: #111111; background: #2a2a2a;
+                    Flickable {
+                        content-height: add-list.preferred-height;
+                        add-list := VerticalLayout {
+                            SideItem { text: "+ New playlist with these songs"; clicked => { root.add-selected-to("new"); } }
+                            SideItem { text: "Liked Songs"; icon: @image-url("icons/star.svg"); clicked => { root.add-selected-to("liked"); } }
+                            for p in root.playlists: SideItem {
+                                text: p.name; selected: false;
+                                opacity: p.owned ? 1 : 0.45;
+                                clicked => { if p.owned { root.add-selected-to(p.id); } }
+                            }
+                        }
+                    }
+                }
+                if root.dialog == "devices" && root.devices-note != "": Text {
+                    text: root.devices-note; color: #f0d48a; wrap: word-wrap; font-size: Pal.font;
+                }
+                if root.dialog == "devices": Rectangle {
+                    height: min(300px, max(2, root.devices.length) * 30px + 4px);
+                    border-width: 1px; border-color: #111111; background: #2a2a2a;
+                    Flickable {
+                        content-height: dev-list.preferred-height;
+                        dev-list := VerticalLayout {
+                            padding-top: 2px; padding-bottom: 2px;
+                            for d in root.devices: Rectangle {
+                                height: 30px;
+                                background: d.selected ? @linear-gradient(180deg, #555555 0%, #454545 100%) : dev-ta.has-hover ? #3a3a3a : transparent;
+                                HorizontalLayout {
+                                    padding-left: 12px; padding-right: 12px; spacing: 10px;
+                                    Rectangle {
+                                        width: 7px;
+                                        Rectangle {
+                                            width: 7px; height: 7px; border-radius: 3.5px; y: (parent.height - 7px) / 2;
+                                            background: d.selected ? Pal.green : #151515;
+                                            drop-shadow-color: d.selected ? #9fd400c0 : transparent; drop-shadow-blur: 6px;
+                                        }
+                                    }
+                                    Text { text: d.name; color: #ffffff; vertical-alignment: center; overflow: elide; font-size: Pal.font; }
+                                    Text { text: d.kind; color: #9a9a9a; vertical-alignment: center; horizontal-alignment: right; font-size: 12px; }
+                                }
+                                dev-ta := TouchArea { mouse-cursor: pointer; clicked => { root.pick-device(d.id); } }
+                            }
+                        }
+                    }
+                }
+                if root.dialog == "devices": Text {
+                    text: "Other devices appear here when the Spotify app is open on them: on this computer, your phone, or a speaker. Open the Spotify app, then press Refresh.";
+                    color: #a8a8a8; wrap: word-wrap; font-size: 12px;
+                }
+                if root.dialog == "soloist" && root.soloist-msg != "" && root.soloist-stage != "pair": Text {
+                    text: root.soloist-msg; color: root.soloist-stage == "error" ? #ffb38a : #f0d48a; wrap: word-wrap; font-size: Pal.font;
+                }
+                if root.dialog == "soloist" && (root.soloist-stage == "key" || root.soloist-stage == "error"): VerticalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: "Glovebox plays through Spotify Soloist, Spotify's own player. Glovebox downloads it from Spotify and runs it in the background. It needs a personal key, made once:";
+                        color: #d6d6d6; wrap: word-wrap; font-size: Pal.font;
+                    }
+                    Text {
+                        text: "1. Open the key page, log in, accept Spotify's terms and press Generate.\n2. Copy the key and paste it here.";
+                        color: #d6d6d6; wrap: word-wrap; font-size: Pal.font;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Bevel { text: "Open Key Page"; clicked => { root.soloist-key-page(); } }
+                    }
+                    Field { text <=> root.soloist-key; placeholder: "Paste your Soloist API key"; accepted => { root.soloist-setup(); } }
+                    Text { text: "The key is stored only on this computer, in Glovebox's settings file."; color: #8d8d8d; wrap: word-wrap; font-size: 12px; }
+                }
+                if root.dialog == "soloist" && root.soloist-stage == "working": HorizontalLayout {
+                    spacing: 10px;
+                    Rectangle {
+                        width: 8px;
+                        Rectangle {
+                            width: 8px; height: 8px; border-radius: 4px; y: (parent.height - 8px) / 2;
+                            background: Pal.green; drop-shadow-color: #9fd400c0; drop-shadow-blur: 6px;
+                            opacity: Math.mod(animation-tick() / 1ms, 1000) < 500 ? 1 : 0.3;
+                        }
+                    }
+                    Text { text: "Working…"; color: #d6d6d6; font-size: Pal.font; }
+                }
+                if root.dialog == "soloist" && root.soloist-stage == "pair": VerticalLayout {
+                    spacing: 10px;
+                    Text { text: "One last step: pair it with your account."; color: #ffffff; font-size: 14px; font-weight: 700; }
+                    Text {
+                        text: "On your phone (or another computer) on the same Wi-Fi, open the Spotify app, tap the devices icon and choose:";
+                        color: #d6d6d6; wrap: word-wrap; font-size: Pal.font;
+                    }
+                    Rectangle {
+                        height: 34px; border-radius: 4px; border-width: 1px; border-color: #111111;
+                        background: #2a2a2a;
+                        HorizontalLayout {
+                            padding-left: 12px; spacing: 10px;
+                            Rectangle {
+                                width: 7px;
+                                Rectangle { width: 7px; height: 7px; border-radius: 3.5px; y: (parent.height - 7px) / 2; background: Pal.green; drop-shadow-color: #9fd400c0; drop-shadow-blur: 6px; }
+                            }
+                            Text { text: root.soloist-device; color: #ffffff; font-size: 14px; vertical-alignment: center; }
+                        }
+                    }
+                    Text {
+                        text: "Start any song there. This dialog closes by itself once it's paired, and you won't need to do it again.";
+                        color: #a8a8a8; wrap: word-wrap; font-size: 12px;
+                    }
+                }
+                if root.dialog == "about": VerticalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: "A classic-style desktop player for Spotify. Library and playlists use the Spotify Web API with your own Client ID; audio plays through Spotify Soloist, Spotify's own player.\n\nGlovebox is not affiliated with or endorsed by Spotify.";
+                        color: #d0d0d0; wrap: word-wrap; font-size: Pal.font;
+                    }
+                    AboutSlint { height: 110px; }
+                }
+                HorizontalLayout {
+                    alignment: end; spacing: 8px;
+                    if root.dialog == "soloist" && (root.soloist-stage == "key" || root.soloist-stage == "error"): Bevel {
+                        text: root.soloist-stage == "error" ? "Try Again" : "Set Up"; bold: true;
+                        enabled: root.soloist-key != "";
+                        clicked => { root.soloist-setup(); }
+                    }
+                    if root.dialog == "devices": Bevel { text: root.devices-loading ? "Refreshing…" : "Refresh"; enabled: !root.devices-loading; clicked => { root.refresh-devices(); } }
+                    if root.dialog != "about" && root.dialog != "add" && root.dialog != "devices" && root.dialog != "soloist": Bevel { text: "Cancel"; clicked => { if root.dialog == "new" { root.forget-new-cover(); } root.dialog = ""; } }
+                    ok := Bevel {
+                        text: root.dialog == "delete" ? "Delete" : root.dialog == "about" || root.dialog == "add" || root.dialog == "devices" || root.dialog == "soloist" ? "Close" : "OK";
+                        bold: true;
+                        clicked => {
+                            if root.dialog == "new" { root.create-playlist(root.dialog-text); }
+                            else if root.dialog == "rename" { root.rename-playlist(root.dialog-target, root.dialog-text); }
+                            else if root.dialog == "desc" { root.describe-playlist(root.dialog-target, root.dialog-text); }
+                            else if root.dialog == "delete" { root.delete-playlist(root.dialog-target); }
+                            root.dialog = "";
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------- login ----------------
+    if !root.logged-in && !root.demo: Rectangle {
+        x: 0; y: 0; width: root.width; height: root.height;
+        background: @linear-gradient(180deg, #3a3a3a 0%, #1c1c1c 100%);
+        TouchArea { }
+        Rectangle {
+            width: 520px; height: login-col.preferred-height;
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            border-radius: 6px; border-width: 1px; border-color: #0c0c0c;
+            background: @linear-gradient(180deg, #4a4a4a 0%, #343434 100%);
+            drop-shadow-blur: 30px; drop-shadow-color: #000000c0;
+            login-col := VerticalLayout {
+                padding: 24px; spacing: 12px;
+                Text { text: "Glovebox"; color: #ffffff; font-size: 28px; font-weight: 700; }
+                Text {
+                    text: "Glovebox uses your own free Spotify developer app (Spotify Premium needed). Setting it up takes a couple of minutes:";
+                    color: #d6d6d6; wrap: word-wrap; font-size: Pal.font;
+                }
+                // 1. create the app
+                HorizontalLayout {
+                    spacing: 0px;
+                    Text { width: 22px; text: "1."; color: #ffffff; font-size: Pal.font; }
+                    Text { horizontal-stretch: 1; text: "Create an app, tick \"Web API\", and give it any name and description."; color: #ffffff; wrap: word-wrap; font-size: Pal.font; }
+                }
+                HorizontalLayout {
+                    padding-left: 22px; alignment: start;
+                    Bevel { text: "Open the Spotify Developer Dashboard ↗"; clicked => { root.open-dashboard(); } }
+                }
+                // 2. the redirect URI
+                HorizontalLayout {
+                    spacing: 0px;
+                    Text { width: 22px; text: "2."; color: #ffffff; font-size: Pal.font; }
+                    Text { horizontal-stretch: 1; text: "In the app's settings, add this Redirect URI exactly (select it and copy):"; color: #ffffff; wrap: word-wrap; font-size: Pal.font; }
+                }
+                HorizontalLayout {
+                    padding-left: 22px;
+                    Field { text: "http://127.0.0.1:8989/login"; read-only: true; }
+                }
+                // 3. the Client ID
+                HorizontalLayout {
+                    spacing: 0px;
+                    Text { width: 22px; text: "3."; color: #ffffff; font-size: Pal.font; }
+                    Text { horizontal-stretch: 1; text: "Save, then paste the app's Client ID here and log in. Your browser opens so you can allow Glovebox."; color: #ffffff; wrap: word-wrap; font-size: Pal.font; }
+                }
+                HorizontalLayout {
+                    padding-left: 22px;
+                    Field { text <=> root.client-id; placeholder: "Client ID"; accepted => { root.login(); } }
+                }
+                HorizontalLayout {
+                    padding-left: 22px; padding-top: 4px; spacing: 8px; alignment: start;
+                    Bevel { text: "Log In with Spotify"; bold: true; enabled: root.client-id != ""; clicked => { root.login(); } }
+                    Bevel { text: "Try Demo Mode"; clicked => { root.start-demo(); } }
+                }
+                if root.login-status != "": Text { text: root.login-status; color: #e8e8e8; wrap: word-wrap; font-size: 12px; }
+            }
+        }
+    }
+}

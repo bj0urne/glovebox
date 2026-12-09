@@ -1,0 +1,450 @@
+// Car-stereo parts for the player bar: spun-metal buttons, brushed keys with LEDs,
+// a glowing dot-matrix display, a segment progress bar and a volume knob.
+
+import "fonts/GloveboxDots-Square.ttf";   // Doto with square dots, see packaging/make_square_dots.py
+import "fonts/Michroma-Regular.ttf";
+import "fonts/DSEG7Classic-Bold.ttf";
+
+export global Hifi {
+    out property <color> lit: #7afbe2;          // display segments, lit
+    out property <color> lit-soft: #5fe9d0;     // secondary lines
+    out property <color> ghost: #5cf2d61a;      // unlit segments
+    out property <color> glass: #040b0a;
+    out property <color> label: #a7acb2;
+    out property <color> led: #ff5a36;          // key LEDs (red-orange)
+    out property <string> dots: "Glovebox Dots";
+    out property <string> seg: "Glovebox Segments";
+    out property <string> silk: "Glovebox Label";
+}
+
+// Text that scrolls sideways when it doesn't fit, like a dot-matrix stereo display:
+// it moves in whole-dot steps, so dots switch off and on rather than gliding.
+// The display font has a 10-dot em, so one dot column is font-size / 10.
+export component Marquee inherits Rectangle {
+    in property <string> text;
+    in property <length> font-size: 14px;
+    in property <string> font-family;
+    in property <color> text-color: Hifi.lit;
+    in property <bool> centered;
+    in property <float> step-ms: 70;            // time per one-dot step
+    property <length> pitch: root.font-size / 10;
+    property <length> gap: root.pitch * 24;     // blank columns between the end and the repeat
+    property <length> tw: t1.preferred-width;
+    property <length> dist: max(0px, root.tw - root.width);
+    property <float> pause: 2200;
+    property <int> loop-steps: Math.ceil((root.tw + root.gap) / root.pitch);
+    property <float> cycle: root.pause + root.loop-steps * root.step-ms;
+    property <float> ph: root.dist > 0 ? Math.mod(animation-tick() / 1ms, root.cycle) : 0;
+    property <int> steps: root.dist > 0 && root.ph > root.pause ? Math.floor((root.ph - root.pause) / root.step-ms) : 0;
+    property <length> off: root.steps * root.pitch;
+    // for click targets on top: where the text currently is
+    out property <bool> scrolling: root.dist > 0;
+    out property <length> shift: root.off;
+    out property <length> loop-w: root.loop-steps * root.pitch;
+    clip: true;
+    height: t1.preferred-height;
+    t1 := Text {
+        x: root.dist > 0 ? -root.off : (root.centered ? Math.round((root.width - self.width) / 2 / root.pitch) * root.pitch : 0px);
+        width: self.preferred-width;
+        text: root.text; color: root.text-color;
+        font-size: root.font-size; font-family: root.font-family;
+        vertical-alignment: center; height: root.height;
+    }
+    if root.dist > 0: Text {
+        x: -root.off + root.loop-steps * root.pitch;
+        width: self.preferred-width;
+        text: root.text; color: root.text-color;
+        font-size: root.font-size; font-family: root.font-family;
+        vertical-alignment: center; height: root.height;
+    }
+}
+
+// Round spun-aluminium transport button in a dark bezel.
+export component MetalBtn inherits Rectangle {
+    in property <image> icon;
+    in property <length> icon-size: 14px;
+    in property <bool> enabled: true;
+    callback clicked;
+    property <bool> down: ta.pressed && ta.has-hover;
+    width: 36px; height: self.width;
+    border-radius: self.width / 2;
+    background: @linear-gradient(180deg, #0c0c0c 0%, #2c2c2c 100%);
+    drop-shadow-color: #00000090; drop-shadow-blur: root.down ? 1px : 3px; drop-shadow-offset-y: root.down ? 0px : 1px;
+    animate drop-shadow-blur, drop-shadow-offset-y { duration: 70ms; }
+    // thin bright lip of the bezel
+    Rectangle {
+        x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+        border-radius: self.width / 2;
+        border-width: 1px; border-color: #ffffff18;
+    }
+    face := Rectangle {
+        // pressing sinks the face into the bezel: it shrinks a little and its edge falls into shadow
+        property <length> inset: root.width * 0.09 + (root.down ? 2px : 0px);
+        animate inset { duration: 90ms; easing: ease-out; }
+        x: self.inset; y: self.inset;
+        width: root.width - 2 * self.inset; height: self.width;
+        border-radius: self.width / 2;
+        clip: true;
+        background: #9a9a9a;
+        Image { source: @image-url("tex/metal_round.png"); width: 100%; height: 100%; image-fit: fill; }
+        Rectangle {
+            border-radius: parent.width / 2;
+            background: root.down ? #00000022 : ta.has-hover ? #ffffff14 : #00000000;
+            animate background { duration: 90ms; }
+        }
+        Rectangle {
+            border-radius: parent.width / 2;
+            background: @radial-gradient(circle, #00000000 52%, #00000070 82%, #000000c0 100%);
+            opacity: root.down ? 1 : 0;
+            animate opacity { duration: 90ms; easing: ease-out; }
+        }
+        Rectangle { border-radius: parent.width / 2; border-width: 1px; border-color: #00000070; }
+        // engraved icon: light lower edge, dark glyph
+        Image {
+            source: root.icon; width: root.icon-size * (root.down ? 0.94 : 1); height: self.width;
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2 + 1px;
+            colorize: #ffffff70;
+        }
+        Image {
+            source: root.icon; width: root.icon-size * (root.down ? 0.94 : 1); height: self.width;
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            colorize: root.enabled ? #262626 : #6a6a6a;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Rectangular brushed-aluminium key, optionally with a small LED.
+export component MetalKey inherits Rectangle {
+    in property <image> icon;
+    in property <length> icon-size: 13px;
+    in property <bool> has-led;
+    in property <bool> lit;
+    in property <bool> latched;
+    in property <color> led-color: Hifi.led;
+    in property <bool> enabled: true;
+    callback clicked;
+    property <bool> down: (ta.pressed && ta.has-hover) || root.latched;
+    width: 38px; height: 26px;
+    border-radius: 3px;
+    background: #111111;
+    drop-shadow-color: #000000a0; drop-shadow-blur: root.down ? 0px : 2px; drop-shadow-offset-y: root.down ? 0px : 1px;
+    animate drop-shadow-blur, drop-shadow-offset-y { duration: 70ms; }
+    Rectangle {
+        x: 1px; y: 1px + (root.down ? 2px : 0px); width: parent.width - 2px; height: parent.height - 2px - (root.down ? 2px : 0px);
+        animate y, height { duration: 70ms; easing: ease-out; }
+        border-radius: 2px; clip: true;
+        Image { source: @image-url("tex/brushed_light.png"); width: 100%; height: 100%; image-fit: fill; }
+        Rectangle { background: root.down ? #00000040 : ta.has-hover ? #ffffff18 : #00000000; animate background { duration: 90ms; } }
+        // sunk-in edge shadow
+        Rectangle {
+            border-radius: 2px; border-width: 2px; border-color: #00000060;
+            opacity: root.down ? 1 : 0;
+            animate opacity { duration: 90ms; }
+        }
+        Rectangle { y: 0; height: 1px; background: root.down ? #00000060 : #ffffff80; }
+        Rectangle { y: parent.height - 1px; height: 1px; background: #00000050; }
+        Image {
+            source: root.icon; width: root.icon-size; height: root.icon-size;
+            x: (parent.width - self.width) / 2 - (root.has-led ? 5px : 0px); y: (parent.height - self.height) / 2 + 1px;
+            colorize: #ffffff80;
+        }
+        Image {
+            source: root.icon; width: root.icon-size; height: root.icon-size;
+            x: (parent.width - self.width) / 2 - (root.has-led ? 5px : 0px); y: (parent.height - self.height) / 2;
+            colorize: root.enabled ? #2a2a2a : #707070;
+        }
+        if root.has-led: Rectangle {
+            x: parent.width - 9px; y: (parent.height - 4px) / 2;
+            width: 4px; height: 4px; border-radius: 2px;
+            background: root.lit ? root.led-color : root.led-color.darker(0.75);
+            border-width: 1px; border-color: root.lit ? root.led-color.brighter(0.6) : #00000080;
+            drop-shadow-color: root.lit ? root.led-color.with-alpha(0.85) : root.led-color.with-alpha(0); drop-shadow-blur: 5px;
+            animate background, border-color, drop-shadow-color { duration: 220ms; }
+        }
+    }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Silk-screened label printed on the faceplate.
+export component Silk inherits Text {
+    font-family: Hifi.silk; font-size: 6.5px; color: Hifi.label;
+    letter-spacing: 0.8px; horizontal-alignment: center;
+}
+
+// Segment progress bar inside the display. value 0..1; click or drag to seek.
+export component SegBar inherits Rectangle {
+    in property <float> value;
+    callback changed(float);
+    property <int> n: max(8, Math.floor(root.width / 6px));
+    property <float> drag-val;
+    property <float> shown: clamp(ta.pressed ? root.drag-val : root.value, 0, 1);
+    height: 7px;
+    for i in root.n: Rectangle {
+        x: i * root.width / root.n; y: 1px;
+        width: root.width / root.n - 2px; height: root.height - 2px;
+        border-radius: 1px;
+        background: (i + 0.5) / root.n <= root.shown ? Hifi.lit : Hifi.ghost;
+        animate background { duration: 160ms; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { root.drag-val = clamp(self.mouse-x / root.width, 0, 1); }
+            if e.kind == PointerEventKind.up { root.changed(root.drag-val); }
+        }
+        moved => { if self.pressed { root.drag-val = clamp(self.mouse-x / root.width, 0, 1); } }
+    }
+}
+
+// Volume knob: drag up/down or use the scroll wheel. Lit dots around it show the level.
+export component Knob inherits Rectangle {
+    in property <float> value;
+    callback changed(float);
+    property <float> start-val;
+    property <length> start-y;
+    property <float> shown: root.value;
+    animate shown { duration: 140ms; easing: ease-out; }
+    property <length> size: 40px;
+    width: 58px; height: 52px;
+    // level dots on the faceplate, from -135° to +135°
+    for i in 11: Rectangle {
+        property <angle> a: -225deg + i * 27deg;
+        width: 3px; height: 3px; border-radius: 1.5px;
+        x: root.width / 2 + Math.cos(self.a) * (root.size / 2 + 6px) - 1.5px;
+        y: root.height / 2 + Math.sin(self.a) * (root.size / 2 + 6px) - 1.5px;
+        background: i / 10 <= root.shown + 0.001 ? Hifi.lit : #ffffff1c;
+        animate background { duration: 120ms; }
+    }
+    Rectangle {
+        x: (parent.width - root.size) / 2; y: (parent.height - root.size) / 2;
+        width: root.size; height: root.size; border-radius: root.size / 2;
+        background: @linear-gradient(180deg, #0a0a0a 0%, #2a2a2a 100%);
+        drop-shadow-color: #000000a0; drop-shadow-blur: 4px; drop-shadow-offset-y: 2px;
+        Rectangle {
+            x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px;
+            border-radius: self.width / 2; clip: true;
+            Image { source: @image-url("tex/metal_round.png"); width: 100%; height: 100%; image-fit: fill; }
+            Rectangle { border-radius: parent.width / 2; border-width: 1px; border-color: #00000080; }
+            // indicator notch
+            property <angle> a: -225deg + root.shown * 270deg;
+            Rectangle {
+                width: 4px; height: 4px; border-radius: 2px;
+                x: parent.width / 2 + Math.cos(parent.a) * (parent.width / 2 - 6px) - 2px;
+                y: parent.height / 2 + Math.sin(parent.a) * (parent.width / 2 - 6px) - 2px;
+                background: #1c1c1c; border-width: 1px; border-color: #ffffff50;
+            }
+        }
+    }
+    TouchArea {
+        mouse-cursor: ns-resize;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { root.start-val = root.value; root.start-y = self.mouse-y; }
+        }
+        moved => {
+            if self.pressed { root.changed(clamp(root.start-val + (root.start-y - self.mouse-y) / 140px, 0, 1)); }
+        }
+        scroll-event(e) => {
+            root.changed(clamp(root.value + (e.delta-y > 0 ? 0.04 : e.delta-y < 0 ? -0.04 : 0), 0, 1));
+            accept
+        }
+    }
+}
+
+// The VFD display window: song, artist line, seek bar, seven-segment time and status.
+// Shared by the player bar and the full-screen stereo unit.
+export component Vfd inherits Rectangle {
+    in property <bool> playing;
+    in property <bool> has-track;
+    in property <string> title;
+    in property <string> artist;
+    in property <string> album;
+    in property <string> device;          // shown small after the artist line; empty for this computer
+    in property <int> position-ms;
+    in property <int> duration-ms;
+    in property <int> track-no;
+    in property <bool> shuffle;
+    in property <bool> repeat;
+    pure callback fmt-time(int) -> string;
+    pure callback ghost(string) -> string;
+    callback seek(float);
+    callback title-clicked();
+    callback artist-clicked();
+    callback album-clicked();
+    property <string> sub: root.artist + (root.album == "" ? "" : "  -  " + root.album);
+    // invisible copies to measure where the artist ends and the album starts
+    am := Text { visible: false; text: root.artist; font-family: Hifi.dots; font-size: 15px; }
+    sm := Text { visible: false; text: root.artist + "  -  "; font-family: Hifi.dots; font-size: 15px; }
+    border-radius: 6px;
+    background: #0a0a0a;
+    border-width: 1px; border-color: #000000;
+    Rectangle { y: parent.height - 1px; x: 4px; width: parent.width - 8px; height: 1px; background: #ffffff20; }
+    Rectangle {
+        x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px;
+        border-radius: 4px; clip: true;
+        background: @linear-gradient(180deg, #071513 0%, Hifi.glass 100%);
+        Rectangle { y: 0; height: 2px; background: #00000080; }
+        HorizontalLayout {
+            padding-left: 10px; padding-right: 10px; padding-top: 6px; padding-bottom: 6px;
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 0px;
+                HorizontalLayout {
+                    spacing: 7px;
+                    Rectangle {
+                        width: 11px;
+                        Image {
+                            source: root.playing ? @image-url("icons/play.svg") : @image-url("icons/pause.svg");
+                            width: 10px; height: 10px; y: (parent.height - 10px) / 2;
+                            colorize: root.has-track ? Hifi.lit : Hifi.ghost;
+                        }
+                    }
+                    Marquee {
+                        text: root.title; font-family: Hifi.dots; font-size: 20px; text-color: Hifi.lit;
+                        TouchArea {
+                            enabled: root.has-track;
+                            mouse-cursor: self.enabled ? pointer : default;
+                            clicked => { root.title-clicked(); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;    // flush left, in line with the progress bar
+                    sub-mq := Marquee {
+                        text: root.sub; font-family: Hifi.dots; font-size: 15px; text-color: Hifi.lit-soft;
+                        // left part: the artist; right part: the album (following the scroll)
+                        TouchArea {
+                            enabled: root.artist != "";
+                            mouse-cursor: self.enabled ? pointer : default;
+                            clicked => {
+                                if sub-mq.scrolling {
+                                    if Math.mod(self.pressed-x / 1px + sub-mq.shift / 1px, sub-mq.loop-w / 1px) < am.preferred-width / 1px { root.artist-clicked(); }
+                                    else if Math.mod(self.pressed-x / 1px + sub-mq.shift / 1px, sub-mq.loop-w / 1px) >= sm.preferred-width / 1px && root.album != "" { root.album-clicked(); }
+                                } else {
+                                    if self.pressed-x < am.preferred-width { root.artist-clicked(); }
+                                    else if self.pressed-x >= sm.preferred-width && root.album != "" { root.album-clicked(); }
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: root.device;
+                        font-family: Hifi.dots; font-size: 11px; color: Hifi.lit-soft.with-alpha(0.75);
+                        vertical-alignment: center; overflow: elide; max-width: 150px;
+                    }
+                }
+                Rectangle { height: 2px; }
+                SegBar {
+                    value: root.duration-ms > 0 ? root.position-ms / root.duration-ms : 0;
+                    changed(v) => { root.seek(v); }
+                }
+            }
+            VerticalLayout {
+                width: 104px;
+                spacing: 4px;
+                alignment: center;
+                // 7-segment time with unlit segments behind it
+                Rectangle {
+                    height: 29px;
+                    Text { x: parent.width - self.width; y: 0px; text: root.ghost(root.fmt-time(root.position-ms)); font-family: Hifi.seg; font-size: 23px; color: Hifi.ghost; }
+                    Text { x: parent.width - self.width; y: 0px; text: root.fmt-time(root.position-ms); font-family: Hifi.seg; font-size: 23px; color: root.has-track ? Hifi.lit : Hifi.ghost; }
+                }
+                HorizontalLayout {
+                    alignment: end; spacing: 6px;
+                    Text { text: "TR" + (root.track-no < 10 ? " 0" : " ") + root.track-no; font-family: Hifi.dots; font-size: 11px; color: root.has-track ? Hifi.lit-soft : Hifi.ghost; }
+                    Text { text: "SHUF"; font-family: Hifi.dots; font-size: 11px; color: root.shuffle ? Hifi.lit : Hifi.ghost; }
+                    Text { text: "RPT"; font-family: Hifi.dots; font-size: 11px; color: root.repeat ? Hifi.lit : Hifi.ghost; }
+                }
+            }
+        }
+        // glass reflection
+        Rectangle {
+            height: parent.height * 0.45;
+            background: @linear-gradient(180deg, #ffffff12 0%, #ffffff03 100%);
+        }
+    }
+}
+
+// Previous / play-pause / next, in brushed metal.
+export component Transport inherits HorizontalLayout {
+    in property <bool> playing;
+    callback prev();
+    callback play();
+    callback next();
+    spacing: 9px;
+    VerticalLayout { alignment: center; MetalBtn { width: 38px; icon: @image-url("icons/prev.svg"); clicked => { root.prev(); } } }
+    VerticalLayout { alignment: center; MetalBtn { width: 52px; icon-size: 19px; icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg"); clicked => { root.play(); } } }
+    VerticalLayout { alignment: center; MetalBtn { width: 38px; icon: @image-url("icons/next.svg"); clicked => { root.next(); } } }
+}
+
+// LIKE / SHUFFLE / REPEAT / SOURCE keys and the volume knob, each in a 60px column
+// so they're evenly spaced, with their labels on one baseline.
+export component KeyBank inherits HorizontalLayout {
+    in property <bool> starred;
+    in property <bool> has-track;
+    in property <bool> shuffle;
+    in property <bool> repeat;
+    in property <bool> remote;            // playing on another device: SOURCE stays latched
+    in property <float> volume;
+    callback like();
+    callback toggle-shuffle();
+    callback toggle-repeat();
+    callback source();
+    callback volume-changed(float);
+    spacing: 0px;
+    for k in [
+        { id: "like", label: "LIKE" },
+        { id: "shuffle", label: "SHUFFLE" },
+        { id: "repeat", label: "REPEAT" },
+        { id: "source", label: "SOURCE" },
+    ]: VerticalLayout {
+        alignment: center; spacing: 6px;
+        width: 60px;
+        Rectangle {
+            width: 60px; height: 34px;
+            MetalKey {
+                x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                icon: k.id == "like" ? @image-url("icons/star.svg") : k.id == "shuffle" ? @image-url("icons/shuffle.svg") : k.id == "repeat" ? @image-url("icons/repeat.svg") : @image-url("icons/devices.svg");
+                icon-size: k.id == "source" ? 14px : 13px;
+                has-led: k.id != "source";
+                led-color: k.id == "like" ? #ffc531 : Hifi.led;
+                lit: k.id == "like" ? root.starred : k.id == "shuffle" ? root.shuffle : k.id == "repeat" ? root.repeat : false;
+                latched: k.id == "source" && root.remote;
+                enabled: k.id != "like" || root.has-track;
+                clicked => {
+                    if k.id == "like" { root.like(); }
+                    else if k.id == "shuffle" { root.toggle-shuffle(); }
+                    else if k.id == "repeat" { root.toggle-repeat(); }
+                    else { root.source(); }
+                }
+            }
+        }
+        Silk { text: k.label; }
+    }
+    VerticalLayout {
+        alignment: center; spacing: 6px;
+        width: 60px;
+        Rectangle {
+            width: 60px; height: 34px;
+            Knob {
+                y: (parent.height - self.height) / 2;
+                value: root.volume;
+                changed(v) => { root.volume-changed(v); }
+            }
+        }
+        Silk { text: "VOLUME"; }
+    }
+}
+
+// A small screw head, for the faceplates.
+export component Screw inherits Rectangle {
+    width: 6px; height: 6px; border-radius: 3px;
+    background: @linear-gradient(135deg, #8a8a8a 0%, #3a3a3a 100%);
+    border-width: 1px; border-color: #0a0a0a;
+    Rectangle { x: 1px; y: 2.5px; width: 4px; height: 1px; background: #1a1a1a; }
+}

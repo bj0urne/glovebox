@@ -1,0 +1,254 @@
+# Glovebox: notes for whoever works on this next
+
+Glovebox was called **Sleeve** until v0.6.0. `migrate_old_name()` moves the old
+`sleeve` config/data/cache folders over once; the .deb replaces the `sleeve` package; and
+`build-macos.sh` removes an old `~/Applications/Sleeve.app`.
+
+Glovebox is a native desktop Spotify client (Rust + Slint, no Electron, no web view) for
+Linux, macOS and Windows. It looks like classic 2012-era Spotify (playlists left, song
+table middle, bevelled buttons). The player bar at the bottom is styled as a 90s/2000s
+car stereo. It's mostly used and built on a MacBook (`./build-macos.sh`), and also as a
+Linux .deb.
+
+## Layout of the code
+
+| File | What |
+|---|---|
+| `src/main.rs` | All app state (`App` in a thread_local `APP`, accessed with `with(..)`), navigation/views, playback logic, UI callbacks, timers. `spawn(fut, done)` runs async work on tokio and calls `done` on the UI thread. |
+| `src/api.rs` | Spotify Web API (PKCE login with the user's own Client ID, playlists, library, search, albums, artists, Connect device control). |
+| `src/soloist.rs` | Spotify **Soloist** (official headless player): download from Spotify's CDN, run, talk over its local WebSocket. This is how audio plays. |
+| `src/media.rs` | OS media controls via souvlaki: macOS Now Playing, Linux MPRIS, Windows SMTC. |
+| `src/demo.rs` | Demo mode: invented Swedish albums/songs/artists and procedural covers. Demo mode is the easiest way to test the UI. |
+| `ui/app.slint` | Main window: menu, toolbar, sidebar (+ docked cover art), main area (search shelves / header / selection toolbar / column header / ListView), player bar, full-screen cover carousel, dialogs, login overlay. |
+| `ui/stereo.slint` | Car-stereo parts: `Hifi` palette, `Marquee` (dot-step scrolling text), `MetalBtn`, `MetalKey` (LED keys), `SegBar` (seek), `Knob` (volume). Fonts are imported here. |
+| `ui/widgets.slint` | Classic-Spotify widgets: `Pal`, `Bevel`, `RoundBtn`, `LedToggle`, `Field`... |
+| `packaging/make_icon.py` | Generates the app icon (all sizes + .ico + ui/icons/app.png). |
+| `packaging/make_square_dots.py` | Builds `ui/fonts/GloveboxDots-Square.ttf` from Doto Bold with square dots. |
+| `README.md` / `docs/GUIDE.md` | Short GitHub front page (screenshot at `docs/screenshot.png`) / the full manual |
+| `build-macos.sh` | Builds Glovebox.app (iconset via sips/iconutil, ad-hoc codesign) into ~/Applications. |
+| `.github/workflows/build.yml` | CI builds for all three OSes. |
+
+## Spotify constraints (important, they explain odd-looking code)
+
+- Personal Client IDs are in **Development Mode**. Since Feb/Mar 2026 Spotify:
+  - caps search at **limit=10** per request, which is why search and artist songs load
+    10 at a time with infinite scroll;
+  - renamed playlist `tracks` to `items`;
+  - lists items **only for playlists you own**. Other people's playlists are played as a
+    context (`context_only`), and next/prev then skip on the device;
+  - removed artist top-tracks, several-albums/artists, new releases and markets;
+  - moved save/remove to `/me/library`.
+- **Artist page** = `GET /artists/{id}` + `GET /artists/{id}/albums` (10 per page) + songs
+  from searching `artist:"Name"` filtered to tracks crediting that artist id. Not
+  popularity-ordered (top tracks are gone).
+- Audio plays through **Soloist**:
+  - Glovebox runs it as `soloist --device-name "Glovebox (host)" --api-key KEY --ws 127.0.0.1:0 ...`.
+  - Pairing is via the Spotify app on the same network.
+  - Exit code 10 = build expired, so Glovebox re-downloads it.
+  - Never redistribute Soloist binaries; always download them from Spotify's CDN.
+- Glovebox never sees the audio samples, so there is **no real spectrum analyser**
+  possible. Spotify's audio-analysis API is gone too. Don't add a fake one.
+- Config: `~/.config/glovebox/config.json` (mode 0600) holds the client_id, refresh token,
+  volume, art mode, output device and Soloist key. Never commit or ship secrets.
+
+## Design decisions to keep
+
+- **Main area left edge = 12 px** from the sidebar border for everything: header cover,
+  selection-toolbar buttons, search shelves, column header's star, row stars. Song titles
+  sit after the 12 px star column (+12 spacing), and "Track" lines up with them.
+  - Earlier mistake: aligning everything to the titles kept pushing the page right
+    (24 → 36 px). Don't repeat it.
+  - The star glyph has 3 px of air in its box, so it uses `x: -3px`; the speaker uses
+    `x: -1px`.
+- **Player bar keys** (LIKE, SHUFFLE, REPEAT, SOURCE) and the volume knob each get a
+  fixed 60 px column, so they are equally spaced.
+- **Display (VFD)**:
+  - The title line is `▸` + Marquee(20px).
+  - The artist/album line (15px) is **flush left** (no indent), in line with the progress
+    bar. This is the original, preferred alignment.
+  - The time is DSEG7 seven-segment with ghost segments.
+  - The TR/SHUF/RPT labels use the dot font.
+- **Display font**:
+  - "Glovebox Dots" is Doto Bold with every round dot replaced by a 66-unit square on its
+    100-unit grid (`make_square_dots.py`, `SIDE`).
+  - Wanted: **square dots, clearly separated, bright**. Round or merged dots read
+    as a normal font, and he dislikes that.
+- **Marquee** scrolls in whole-dot steps (`pitch = font-size/10`, `step-ms` 70). Dots
+  switch columns like a real LED/VFD matrix rather than gliding. The repeat gap is 24 dots.
+- **Palette**: `Hifi.lit #7afbe2`, `lit-soft #5fe9d0` (brightened on request).
+- **Shared stereo parts** (`ui/stereo.slint`): `Vfd` (display), `Transport`, `KeyBank`
+  (keys + knob), `Screw`. The player bar and the full-screen view use the very same parts.
+  Full screen shows one "head unit" under the cover: a faceplate with the display on top, a
+  groove, then transport on the left and keys + knob on the right, with screws in the corners.
+- **Cover art**:
+  - Docked with the player: sidebar / mini (in the bar) / full screen.
+  - Minimising morphs the big cover straight down into the bar.
+  - Full screen is a carousel with the previous and next covers faded at the sides; the
+    covers slide on track change.
+- **Artist pictures** are cut to circles in Rust (`round_image`, image key `round:<url>`),
+  because the software renderer doesn't clip images to rounded rectangles.
+- **Icon**: a brushed-metal macOS squircle, then a glossy black bezel, then convex glass
+  with a dot-matrix play triangle.
+  - Ghostty's icon is the reference.
+  - Bezel and screen are *scaled copies* of the outer superellipse (n=5): body 824 on the
+    1024 grid, metal 54, bezel 34. That keeps the inner corners proportional; inset
+    outlines looked too tight.
+  - It took many iterations; change it only if asked.
+
+## Staying under Spotify's request limits (important)
+
+Development-mode apps have unpublished request quotas. Too many requests → 429 with long
+Retry-After waits, and then *everything* fails (empty sidebar, empty lists). So:
+
+- **No preloading at all (by design):** only the open list loads. Long
+  lists load 50 at a time, and the next 50 only once you've scrolled past the middle of
+  what's loaded (`want-more`, rows are 24px).
+- **Playing a partly loaded list:** `ctx_src` remembers where the rest comes from;
+  `ensure_ctx_ahead` (from `refresh_now`) fetches the next 50 into the play order when
+  within 5 songs of the end.
+- **Revalidating a cached playlist** costs one request: if its `snapshot_id` is unchanged,
+  no songs are fetched (`View.snapshot`).
+- **Liked checks** (`/me/library/contains`) only ask about songs not seen this session
+  (`star_known`).
+- **429 handling:** a long Retry-After sets `cool_until`. Calls fail fast with a clear message
+  until then, instead of hammering.
+- **Startup:** profile + playlists retry automatically (`load_profile`: 5/15/30/60 s, or
+  longer if Spotify asked). After recovering, the list on screen reloads if it had failed.
+- **The log:** status messages are appended to `glovebox.log` in the data folder
+  (macOS: `~/Library/Application Support/glovebox/`). Ask the owner for it when something
+  fails.
+- **Remote output** polls `/me/player` every 1.5 s. Keep it that way only while playing on
+  a Connect device.
+
+## Loading speed
+
+- Every list you leave is kept in `cache` (by navigation key). Opening it again shows the
+  cached copy at once (`View.cached`). The fresh copy loads behind it, and `merge_tracks`
+  only swaps the songs if they changed.
+- Lists you've opened are cached; nothing is loaded in the background.
+- All paged lists (playlists, Liked, search, artist) load their next page past the middle of
+  the loaded rows ("Loading more…" bottom right).
+- Profile picture: `/me` images → `avatar_url`, shown top right. If there is none, the
+  initial of the name is shown instead.
+
+## Play queue and playlist pictures
+
+- **Queue:**
+  - Queued songs are put into `order` right after the current song, and their ctx indices are
+    in `queued`. Next/prev, the device window, the cover row and the display all just work.
+  - `build_order` keeps the pending queue after the current song, and never replays queued
+    songs that have already played.
+  - `play_view_from` carries the pending queue into the new list.
+  - When playing on a Connect device, queued songs also go to the device's own queue
+    (`api.queue`). Songs removed after that go into `skipped_uris`, and `follow_uri` skips
+    them on the device.
+  - Row menus call `row-menu-select(i)` first: a right-click doesn't select the row by itself.
+- **Pictures:** `choose_cover` → rfd's system file picker (`GLOVEBOX_TEST_PICTURE` skips it,
+  for tests) → `prepare_cover` (centred square, ≤640px JPEG, ≤256 KB base64; there's a unit
+  test) → shown at once as `local:N` → `api.upload_cover` (scope `ugc-image-upload`,
+  SCOPES_VERSION 3).
+  - The hover "Choose Picture…" on your own playlist's header cover is the one deliberate
+    overlay on artwork: it's an editing control for the user's own playlist, not playback.
+
+## Spotify attribution (design guidelines)
+
+- **Logo:** Spotify's full logo, white on dark, at least 70px wide, never on artwork, and an
+  "OPEN SPOTIFY" link (the wording is set by the guidelines) next to Spotify content. Where:
+  - the sidebar's attribution bar (always shown with a song; it also holds the to-bar /
+    to-sidebar / full-screen buttons, so nothing covers the art);
+  - the top left of full screen;
+  - list headers;
+  - the row menu ("Open Spotify").
+- **The logo file:** `ui/brand/spotify-logo.png|svg` is built in via a build.rs cfg. Until
+  it's there, the word "Spotify" stands in. Never draw or recreate the logo: it must be the
+  official file.
+- **Artwork:** 4px corners (8px in full screen), and no cropping, fading or overlays. Artist
+  pictures are square.
+- **Full screen:** a row of covers (`fs-covers`, ±8 songs, centre `fs-center`). The UI
+  draws the ones that fit, and clicking one calls `jump(k)`.
+- **Links:** `open_spotify` tries the `spotify:` URI (the app), then open.spotify.com.
+
+## Sorting, links, back/forward
+
+- **Sorting:** column names in the list header sort the list (`sort_by_column`): asc, then desc,
+  then the list's own order. While sorted, the own order is kept in `View.base`; new pages
+  (`add_loaded`), removals and the cache all keep `base` in sync. Reordering is paused while
+  sorted, and drops into a sorted playlist append at the end. Play follows the sorted order.
+- **Links:** artist and album names in rows are links (`LinkText`). In the display (`Vfd`):
+  - the song name opens the list it's playing from, scrolled to it (`reveal_uri` /
+    `reveal-row`);
+  - the artist part opens the artist, and the album part opens the album. Which part was
+    clicked is worked out from hidden text measurements, plus the Marquee's `shift` while it
+    scrolls.
+- **Back/forward:**
+  - mouse side buttons via `on_winit_window_event` (slint feature `unstable-winit-030`);
+  - Alt+←/→ (Windows/Linux) and ⌘[ / ⌘] (macOS; Slint's `control` is ⌘ there).
+- **The display's device label** shows GLOVEBOX for this computer (Soloist), or the Connect
+  device's name.
+
+## Search results stay
+
+- Leaving a search snapshots the view into `last_search`. The sidebar's "Search Results"
+  (`has-search`) stays until the next search.
+- Clicking it (`select-view("search-results")`) or going back restores the snapshot
+  without searching again. Only the search box (`fresh_search`) runs a new search.
+
+## Remembering the last song
+
+- `Config.last` (`LastPlayed`): the song (full `TrackInfo`, which is serde-enabled), the
+  navigation key of the view it was played from (`ctx_key`; search keeps `search:<query>`)
+  and the position.
+- `remember_last()` runs from the 500 ms OS-sync timer. It saves at once when the song or
+  its source changes, and every ~10 s while playing.
+- At login, `restore_last()` shows the song paused at its position and navigates to that
+  view. `try_restore()` (called from `refresh_tracks`) attaches the view's song list once it
+  has loaded.
+- The first Play after a restart (`resume_pending`) starts the song in its context at the
+  saved position. Playlists you don't own play as a whole via `play_context_at` (context +
+  offset + position).
+- Spotify's player can report its remembered song **without the artist**. `follow_uri`
+  then fetches `/tracks/{id}` to fill it in. (That was the "artist missing after restart"
+  bug.)
+- The fake Web API used to test this is in `/tmp/mock/mock_spotify.py (cloud workspace only)` (port 9999). Run
+  Glovebox with `HOME`/`XDG_CONFIG_HOME` pointing at a test config.
+
+## Testing (in the cloud workspace)
+
+- Virtual display (cloud workspace only):
+  `Xvfb :98 -screen 0 2600x1700x24 &`, then
+  `DISPLAY=:98 SLINT_BACKEND=winit-software SLINT_SCALE_FACTOR=2 ./target/release/glovebox`.
+  2x shows what a Retina Mac sees. Use 1280x820 at 1x for layout checks.
+- Click "Try Demo Mode" on the login screen (with xdotool), double-click a row to play.
+- Typing needs `xdotool windowfocus --sync $W` and `xdotool type --window $W ...`.
+- Grab the screen with `import -window root out.png`, then crop and zoom with PIL and look
+  at it. Measure alignment by scanning pixel rows.
+- Without a D-Bus session, souvlaki panics in its own thread. The app keeps running, so
+  that is harmless in tests.
+- A mock Web API / mock Soloist was used earlier (env overrides `GLOVEBOX_API_BASE`,
+  `GLOVEBOX_TOKEN_URL`, `GLOVEBOX_SOLOIST_DIR`, `GLOVEBOX_SOLOIST_URL`). The mock script was in
+  /tmp and is gone, so recreate it if needed.
+
+## Build gotchas
+
+- librespot was removed in 0.6.0 (Spotify refuses it the audio for many accounts, and it was the
+  part of the app most at odds with Spotify's rules). Login is Glovebox's own PKCE flow in
+  `Api::login`; audio is Soloist or a Connect device only. Don't bring librespot back.
+
+- `.cargo/config.toml` silences the future-incompat warning about the `block` crate
+  (a macOS dependency).
+- Slint:
+  - `color` and `col` clash with built-in properties (use `text-color`, `bar-w`), and so
+    does `center` (an enum).
+  - Use `content-x/y`, not the deprecated `viewport-*`.
+  - Flickables need `max-width/height: 100000px`, or they cap the layout.
+- Fonts are OFL and renamed ("Glovebox Dots", "Glovebox Segments", "Glovebox Label"); the
+  licences are in `ui/fonts/`.
+
+## Ideas not done yet
+
+- An unlit "ghost" dot grid behind the display text would make dots visibly switch
+  on and off. It needs the text's dot grid aligned exactly with a tiled background,
+  which is tricky because of font ascent and vertical centring.
+- Follow/save artists via `/me/library`: not wired up, because support is unverified.
+- Soloist track events don't carry an artist id, so "Go to Artist" on such songs
+  falls back to a search for the artist's name.

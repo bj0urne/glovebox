@@ -1,0 +1,4 @@
+# The only notice was about the `block` crate (used by the macOS media-controls library).
+# It is a heads-up about future Rust versions, not a problem with this build.
+[future-incompat-report]
+frequency = "never"

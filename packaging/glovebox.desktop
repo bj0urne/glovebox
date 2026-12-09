@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Glovebox
+GenericName=Music Player
+Comment=Classic-style desktop player for Spotify
+Exec=glovebox
+Icon=glovebox
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=glovebox

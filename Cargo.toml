@@ -1,0 +1,60 @@
+[package]
+name = "glovebox"
+version = "0.6.0"
+edition = "2024"
+description = "Classic-style desktop player for Spotify, with a car-stereo player bar (Rust + Slint)"
+publish = false
+license = "MIT"
+
+[dependencies]
+slint = { version = "1.19", features = ["raw-window-handle-06", "unstable-winit-030"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "form", "native-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+dirs = "6"
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.9"
+url = "2"
+open = "5"
+log = "0.4"
+env_logger = "0.11"
+anyhow = "1"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+flate2 = "1"
+tar = "0.4"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+gethostname = "1"
+souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
+rfd = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+
+[build-dependencies]
+slint-build = "1.19"
+winresource = "0.1"
+
+[profile.release]
+strip = true
+
+[package.metadata.deb]
+maintainer = "bj0urne <noreply@github.com>"
+copyright = "2026 bj0urne"
+license-file = ["LICENSE", "0"]
+# Glovebox used to be called Sleeve: installing it removes the old package
+conflicts = "sleeve"
+replaces = "sleeve"
+provides = "sleeve"
+section = "sound"
+priority = "optional"
+depends = "libfontconfig1, libxkbcommon0, libssl3 | libssl3t64"
+extended-description = "A classic-style desktop music player for Spotify Premium accounts. Not affiliated with Spotify."
+assets = [
+    ["target/release/glovebox", "usr/bin/", "755"],
+    ["packaging/glovebox.desktop", "usr/share/applications/", "644"],
+    ["packaging/glovebox-512.png", "usr/share/icons/hicolor/512x512/apps/glovebox.png", "644"],
+]
