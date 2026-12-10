@@ -1,15 +1,15 @@
 # Glovebox
 
-A desktop Spotify player in the classic 2012 style, with a player bar that looks like a 90s car stereo.
+A desktop Spotify player in the classic 2012 style, with a playback bar that simulates a 90s car stereo!
 
 ![Glovebox](docs/screenshot.png)
 
-- **Classic layout:** playlists on the left, songs in the middle, real-looking buttons.
-- **Car-stereo player bar:** a glowing dot-matrix display with scrolling titles, seven-segment time, metal buttons and LED keys.
-- **Cover art that belongs to the player:** in the sidebar, in the player bar, or full screen with a row of the songs before and after it.
-- **Playlists your way:** drag and drop to add, reorder and create playlists, sort by any column, and give them your own pictures.
+- **Classic layout:** Playlists on the left, songs in the middle, real-looking buttons.
+- **Car-stereo player bar:** A glowing dot-matrix display with scrolling titles, seven-segment time, metal buttons and LED keys.
+- **Cover art connected to the player:** No more segmented player and album art. Now they stick together once again!.
+- **Playlists your way:** Drag and drop to add, reorder and create playlists, sort by any column, and give them your own pictures.
 - **A real play queue:** Play Next and Add to Queue, and your queue carries over when you start another playlist.
-- **Search:** songs, artists, albums and playlists, with endless scrolling.
+- **Search:** Songs, artists, albums and playlists, with endless scrolling.
 - **Native and light:** Rust and Slint, no Electron. Works with your system's media keys and Now Playing on macOS, Linux and Windows.
 
 ![Glovebox in full screen](docs/fullscreen.png)
@@ -20,7 +20,7 @@ Download the latest build from [Releases](../../releases):
 
 | System | File | First launch |
 |---|---|---|
-| macOS (Apple Silicon) | `Glovebox-macos-arm64.zip` | Unzip and move Glovebox to Applications. It isn't notarised by Apple, so the first time macOS blocks it: open **System Settings → Privacy & Security** and click **Open Anyway** (on macOS 14 and older, right-click the app and choose **Open**) |
+| macOS | `Glovebox-macos-arm64.zip` | Unzip and move Glovebox to Applications. It isn't notarised by Apple, so the first time macOS blocks it: open **System Settings → Privacy & Security** and click **Open Anyway** (on macOS 14 and older, right-click the app and choose **Open**) |
 | Windows | `Glovebox-windows-x86_64.exe` | If SmartScreen warns, click **More info → Run anyway** |
 | Linux | `glovebox_*.deb` or `.tar.gz` | `sudo apt install ./glovebox_*.deb` |
 
