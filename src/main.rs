@@ -3358,22 +3358,8 @@ fn avg_color(rgba: &[u8]) -> Color {
 
 // ---------------------------------------------------------------- main
 
-/// The app used to be called Sleeve: move its settings (login, Soloist key), data
-/// (Soloist and its pairing) and cache to the new name, once.
-fn migrate_old_name() {
-    for base in [dirs::config_dir(), dirs::data_dir(), dirs::cache_dir()].into_iter().flatten() {
-        let (old, new) = (base.join("sleeve"), base.join("glovebox"));
-        if old.is_dir() && !new.exists() {
-            if let Err(e) = std::fs::rename(&old, &new) {
-                log::warn!("could not move {} to {}: {e}", old.display(), new.display());
-            }
-        }
-    }
-}
-
 fn main() -> Result<(), slint::PlatformError> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-    migrate_old_name();
     let _ = rt();
     let ui = AppWindow::new()?;
     let cfg = load_config();

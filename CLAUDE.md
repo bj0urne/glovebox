@@ -1,9 +1,5 @@
 # Glovebox: notes for whoever works on this next
 
-Glovebox was called **Sleeve** until v0.6.0. `migrate_old_name()` moves the old
-`sleeve` config/data/cache folders over once; the .deb replaces the `sleeve` package; and
-`build-macos.sh` removes an old `~/Applications/Sleeve.app`.
-
 Glovebox is a native desktop Spotify client (Rust + Slint, no Electron, no web view) for
 Linux, macOS and Windows. It looks like classic 2012-era Spotify (playlists left, song
 table middle, bevelled buttons). The player bar at the bottom is styled as a 90s/2000s

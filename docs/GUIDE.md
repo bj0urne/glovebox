@@ -10,7 +10,7 @@ Download the latest build for your system from the [Releases](../../releases) pa
 
 - **macOS (Apple Silicon):** `Glovebox-macos-arm64.zip`. Unzip it and move Glovebox to Applications. The app isn't notarised by Apple, so the first time macOS blocks it: open **System Settings → Privacy & Security** and click **Open Anyway** (on macOS 14 and older, right-click it and choose **Open**). Or run `xattr -dr com.apple.quarantine /Applications/Glovebox.app`.
 - **Windows:** `Glovebox-windows-x86_64.exe`. Windows SmartScreen may warn the first time: click **More info → Run anyway**.
-- **Linux:** `glovebox_*.deb` for Debian/Ubuntu (`sudo apt install ./glovebox_*.deb`), or the `.tar.gz`.
+- **Linux:** `glovebox_*.deb` for Debian/Ubuntu (`sudo apt install ./glovebox_*.deb`, remove with `sudo apt remove glovebox`), or the `.tar.gz` for any distribution: unpack it and run `./install.sh` (installs for your user, no root needed). `./uninstall.sh` removes it again together with everything Glovebox has stored (settings, login, Soloist, logs, caches); `./uninstall.sh --keep-settings` keeps your settings, login and Soloist. For the .deb: `sudo apt remove glovebox`, then delete `~/.config/glovebox`, `~/.local/share/glovebox` and `~/.cache/glovebox` if you want those gone too.
 
 Or build it yourself: install [Rust](https://rustup.rs), then `cargo build --release`. On a Mac, `./build-macos.sh` builds Glovebox.app and puts it in `~/Applications`.
 

@@ -22,7 +22,7 @@ Download the latest build from [Releases](../../releases):
 |---|---|---|
 | macOS | `Glovebox-macos-arm64.zip` | Unzip and move Glovebox to Applications. It isn't notarised by Apple, so the first time macOS blocks it: open **System Settings → Privacy & Security** and click **Open Anyway** (on macOS 14 and older, right-click the app and choose **Open**) |
 | Windows | `Glovebox-windows-x86_64.exe` | If SmartScreen warns, click **More info → Run anyway** |
-| Linux | `glovebox_*.deb` or `.tar.gz` | `sudo apt install ./glovebox_*.deb` |
+| Linux | `glovebox_*.deb` or `.tar.gz` | `sudo apt install ./glovebox_*.deb`, or unpack the `.tar.gz` and run `./install.sh` (`./uninstall.sh` removes it) |
 
 ## Getting started
 

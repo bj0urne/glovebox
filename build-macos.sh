@@ -25,6 +25,5 @@ rm -rf icon.iconset
 codesign --force --deep --sign - "$APP" 2>/dev/null || true
 mkdir -p "$HOME/Applications"
 rm -rf "$HOME/Applications/Glovebox.app"
-rm -rf "$HOME/Applications/Sleeve.app"   # the app's old name
 cp -R "$APP" "$HOME/Applications/"
 echo "Done: Glovebox is in your Applications folder (~/Applications/Glovebox.app)."

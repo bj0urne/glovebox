@@ -45,10 +45,6 @@ strip = true
 maintainer = "bj0urne <noreply@github.com>"
 copyright = "2026 bj0urne"
 license-file = ["LICENSE", "0"]
-# Glovebox used to be called Sleeve: installing it removes the old package
-conflicts = "sleeve"
-replaces = "sleeve"
-provides = "sleeve"
 section = "sound"
 priority = "optional"
 depends = "libfontconfig1, libxkbcommon0, libssl3 | libssl3t64"
