@@ -1,6 +1,6 @@
 [package]
 name = "glovebox"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 description = "Classic-style desktop player for Spotify, with a car-stereo player bar (Rust + Slint)"
 publish = false
