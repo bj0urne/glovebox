@@ -17,7 +17,8 @@ Linux .deb.
 | `src/demo.rs` | Demo mode: invented Swedish albums/songs/artists and procedural covers. Demo mode is the easiest way to test the UI. |
 | `ui/app.slint` | Main window: menu, toolbar, sidebar (+ docked cover art), main area (search shelves / header / selection toolbar / column header / ListView), player bar, full-screen cover carousel, dialogs, login overlay. |
 | `ui/stereo.slint` | Car-stereo parts: `Hifi` palette, `Marquee` (dot-step scrolling text), `MetalBtn`, `MetalKey` (LED keys), `SegBar` (seek), `Knob` (volume). Fonts are imported here. |
-| `ui/widgets.slint` | Classic-Spotify widgets: `Pal`, `Bevel`, `RoundBtn`, `LedToggle`, `Field`... |
+| `ui/widgets.slint` | Classic-Spotify widgets: `Pal`, `Bevel`, `RoundBtn`, `LedToggle`, `Field`, `PlasticButton` (the glowing UPDATE)... |
+| `src/update.rs` / `src/fx.rs` | Update check + self-install from GitHub releases / the button's press and release sounds. |
 | `packaging/make_icon.py` | Generates the app icon (all sizes + .ico + ui/icons/app.png). |
 | `packaging/make_square_dots.py` | Builds `ui/fonts/GloveboxDots-Square.ttf` from Doto Bold with square dots. |
 | `README.md` / `docs/GUIDE.md` | Short GitHub front page (screenshot at `docs/screenshot.png`) / the full manual |
@@ -48,6 +49,76 @@ Linux .deb.
   volume, art mode, output device and Soloist key. Never commit or ship secrets.
 
 ## Design decisions to keep
+
+- **Title bar row (all systems):** Glovebox draws its own top row (`has-row`, `row-h`).
+  - Windows/Linux (`custom-frame`): the window is frameless (`no-frame`,
+    `resize-border-width`); one 30 px row: app icon, File/Edit/View/Playback/Help, then on the
+    right `Divider` | the cover's view buttons (to bar / to sidebar, full screen, compact) |
+    `Divider` | minimise / maximise / close (close turns red on hover).
+  - macOS (`mac-titlebar`): a transparent system title bar with full-size content
+    (`BackendSelector` + winit attributes hook, macOS only); our 28 px row sits under it with the
+    view buttons on the right, the traffic lights stay native on the left, the menus stay in the
+    global menu bar. Can't be run in the cloud workspace: `GLOVEBOX_TEST_MAC_ROW=1` shows the
+    macOS row's layout on Linux (plus Slint's in-window menu bar, which macOS doesn't have).
+  - Compact mode adds Spotify's logo to the row, before the view buttons (`Divider` between).
+    In normal mode the logo stays in the thin bar above the sidebar cover (it must sit next
+    to the art). With `GLOVEBOX_SYSTEM_TITLEBAR=1` there's no row, and the buttons go back
+    into those bars.
+  - `WindowMoveArea` moves the window; a double-click maximises. The menus are
+    **ContextMenuArea copies of the MenuBar**: change both together. The MenuBar stays (native
+    on macOS; `visible: false` elsewhere). Everything else starts below `frame-h`.
+  - Windows gets the system shadow via `set_undecorated_shadow`. Linux:
+    `set_xdg_app_id("glovebox")` lets the dock match the window to glovebox.desktop and its icon.
+  - `Divider` is the separator (the widgets' `Groove` is a slider: don't mix them up).
+- **Dialogs and the login card:** 12 px corners, matching macOS window corners. Dialogs
+  animate both ways: in, they fade in and settle 16 px up; out, the same backwards.
+  `dialog` is which one is open; `dlg-kind` keeps the closing one on screen (a Timer clears
+  it after 230 ms), so the dialog's contents read `dlg-kind`, never `dialog`. While closing,
+  a TouchArea on top swallows clicks.
+- **Pressed buttons (`Bevel`):** sunk in: one even tone, no hard dark top line, and a soft
+  *inward* shadow from all four edges (strongest at the top), fading in over 140 ms. Slint
+  has no inset shadow, so it's four gradient strips clipped to the face. Unpressed keeps
+  the dark bottom edge (drop shadow), so it looks raised; pressed drops it.
+- **Compact mode** (`compact`, the "compact" button in the title bar row; View → Compact
+  Mode): the cover above the stereo, nothing else.
+  - The window is 620 px wide: title bar row + square cover + 86 px bar (`compact_size()`).
+    It's as narrow as the stereo goes with a readable display.
+  - `compact-t` (320 ms) drives the bar's morph: `Transport` (prev above next, play beside)
+    and `KeyBank` (2x2 keys, knob, labels fade) take `compact: float` and place their parts
+    by interpolating between the row and compact positions. At 0 they're pixel-identical
+    to the old layouts (checked by diffing screenshots). The transport's cover glow spreads
+    over the whole bar. The small cover in the bar is hidden in compact.
+  - Rust (`toggle_compact`) animates the window size in step (`animate_window`, 15 ms ticks,
+    cubic ease) and lowers the window's minimum (`small-min`) until it's back. It leaves full
+    screen / maximized first, remembers the normal size (`cfg.normal_size`) and restores
+    maximized on the way back. `cfg.compact` survives restarts.
+- **Full screen on Windows/Linux** (own title bar): the window first animates to the monitor's
+  rectangle, then goes full screen; leaving, it animates back (`fullscreen`, `pre_full`).
+  The title bar slides up out of view (`frame-h` animates). macOS keeps its native animation.
+- **Updates** (`src/update.rs`, the "update" dialog, `PlasticButton` in widgets.slint):
+  - 4 s after start, one request to GitHub's `releases/latest` (`GLOVEBOX_UPDATE_API`
+    overrides the base, `GLOVEBOX_NO_UPDATE_CHECK` turns it off). A 404 (no release, or the
+    repo is private) is silent. Newer than `CARGO_PKG_VERSION` and not `cfg.skip_version`
+    → the popup ("What's new" shows the release notes, "Skip this version").
+  - UPDATE downloads this system's file and swaps it in (`update::kind`): Linux tarball /
+    loose binary → rename over the running exe; .deb in /usr → `pkexec apt-get install`;
+    Windows → rename the running .exe to `.old.exe` (deleted next start), copy the new one;
+    macOS → unzip with `ditto`, move the old .app aside, `ditto` the new one in. RESTART quits,
+    and `main` starts the new copy after shutdown (`RESTART`, `update::relaunch`). On failure
+    the button says DOWNLOAD and opens the release page.
+  - The button: see-through plastic with a coarse grid, lit from inside. Light blue for
+    UPDATE, breathing on/off (1.3 s) while "Installing...", fading to light green for RESTART.
+    Its light spills onto the UI (two big drop shadows); pressing sinks the cap 3 px and pulls
+    the spill back. Sounds (`src/fx.rs`): `ui/sounds/press.wav` on press, `release.wav` on
+    release, cut from the owner's recording of a real button; played with PlaySound
+    (Windows), afplay (macOS), pw-play / paplay / aplay (Linux).
+  - The release asset names the updater looks for are the ones CI's release job makes:
+    `glovebox-linux-<arch>.tar.gz`, `glovebox_*_amd64.deb`, `Glovebox-macos-*.zip`, `*.exe`.
+  - Test with a mock server (`/tmp/mockrel/server.py` in the cloud workspace, port 9998) and a
+    copy of the binary somewhere writable, since UPDATE replaces the running file.
+- **Selection:** a click on empty space anywhere (a background TouchArea, the sidebar's empty
+  space, the list below the last song) or on a sidebar item clears it. Buttons and menus keep
+  it, since they act on it.
 
 - **Main area left edge = 12 px** from the sidebar border for everything: header cover,
   selection-toolbar buttons, search shelves, column header's star, row stars. Song titles
@@ -151,7 +222,8 @@ Retry-After waits, and then *everything* fails (empty sidebar, empty lists). So:
 - **Logo:** Spotify's full logo, white on dark, at least 70px wide, never on artwork, and an
   "OPEN SPOTIFY" link (the wording is set by the guidelines) next to Spotify content. Where:
   - the sidebar's attribution bar (always shown with a song; it also holds the to-bar /
-    to-sidebar / full-screen buttons, so nothing covers the art);
+    to-sidebar / full-screen buttons, so nothing covers the art). Here the owner wanted no
+    "OPEN SPOTIFY" text: the logo itself is the link (`SpotifyLink { show-label: false }`);
   - the top left of full screen;
   - list headers;
   - the row menu ("Open Spotify").
@@ -202,11 +274,20 @@ Retry-After waits, and then *everything* fails (empty sidebar, empty lists). So:
 - The first Play after a restart (`resume_pending`) starts the song in its context at the
   saved position. Playlists you don't own play as a whole via `play_context_at` (context +
   offset + position).
-- Spotify's player can report its remembered song **without the artist**. `follow_uri`
-  then fetches `/tracks/{id}` to fill it in. (That was the "artist missing after restart"
-  bug.)
-- The fake Web API used to test this is in `/tmp/mock/mock_spotify.py (cloud workspace only)` (port 9999). Run
-  Glovebox with `HOME`/`XDG_CONFIG_HOME` pointing at a test config.
+- **The restart bug (fixed in 0.6.8, found with a fake Soloist):** when Soloist starts it
+  reports *its own* remembered song (paused, often without the artist). `follow_uri` took
+  that as "the device moved on" and replaced the restored song with a one-song context: no
+  list (so next/prev did nothing) and no artist, and `remember_last` then saved that broken
+  state, so it came back on every restart. Now:
+  - while `resume_pending` (restored, Play not pressed yet), Soloist's `track_changed` and
+    non-playing `playback_state`, and a non-playing remote state, are ignored;
+  - `fill_details` fetches `/tracks/{id}` for any song missing its artist/album (also on
+    restore, for configs saved by older builds) and updates ctx, `restore` and `cfg.last`;
+  - `remember_last` doesn't save a song without its artist;
+  - a saved song with no list (`view: ""`) attaches to the first list that opens if it's in it.
+- Test: `/tmp/mock/mock_spotify.py` (fake Web API, port 9999) + `/tmp/fakesolo/bin/soloist`
+  (fake Soloist that reports a different paused song at startup), via `GLOVEBOX_API_BASE`,
+  `GLOVEBOX_TOKEN_URL`, `GLOVEBOX_SOLOIST_DIR` (cloud workspace only; `/tmp/restore_test.sh`).
 
 ## Testing (in the cloud workspace)
 
@@ -220,9 +301,9 @@ Retry-After waits, and then *everything* fails (empty sidebar, empty lists). So:
   at it. Measure alignment by scanning pixel rows.
 - Without a D-Bus session, souvlaki panics in its own thread. The app keeps running, so
   that is harmless in tests.
-- A mock Web API / mock Soloist was used earlier (env overrides `GLOVEBOX_API_BASE`,
-  `GLOVEBOX_TOKEN_URL`, `GLOVEBOX_SOLOIST_DIR`, `GLOVEBOX_SOLOIST_URL`). The mock script was in
-  /tmp and is gone, so recreate it if needed.
+- Mock Web API / fake Soloist: see "The restart bug" above (env overrides `GLOVEBOX_API_BASE`,
+  `GLOVEBOX_TOKEN_URL`, `GLOVEBOX_SOLOIST_DIR`, `GLOVEBOX_SOLOIST_URL`). They live in /tmp, so
+  recreate them if they're gone.
 
 ## Build gotchas
 

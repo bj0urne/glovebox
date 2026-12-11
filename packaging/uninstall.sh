@@ -15,6 +15,8 @@ fi
 rm -f ~/.local/bin/glovebox
 rm -f ~/.local/share/applications/glovebox.desktop
 rm -f ~/.local/share/icons/hicolor/512x512/apps/glovebox.png
+[ -f ~/.local/share/icons/hicolor/icon-theme.cache ] && gtk-update-icon-cache -f -t ~/.local/share/icons/hicolor >/dev/null 2>&1 || true
+update-desktop-database ~/.local/share/applications >/dev/null 2>&1 || true
 # folders install.sh may have created: removed only if nothing else is in them
 for d in ~/.local/share/icons/hicolor/512x512/apps ~/.local/share/icons/hicolor/512x512 \
          ~/.local/share/icons/hicolor ~/.local/share/icons ~/.local/share/applications ~/.local/bin; do

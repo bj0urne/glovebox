@@ -1,5 +1,5 @@
 import { ListView, AboutSlint } from "std-widgets.slint";
-import { Pal, Bevel, RoundBtn, LedToggle, Groove, Field, SideHeader } from "widgets.slint";
+import { Pal, Bevel, RoundBtn, LedToggle, Field, SideHeader, PlasticButton } from "widgets.slint";
 import { Hifi, Marquee, MetalBtn, MetalKey, Silk, SegBar, Knob, Vfd, Transport, KeyBank, Screw } from "stereo.slint";
 
 export struct Track {
@@ -86,6 +86,34 @@ component FsCover inherits Rectangle {
     ta := TouchArea { enabled: root.a > 0.5; mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// A thin vertical groove that separates groups in a bar.
+component Divider inherits Rectangle {
+    width: 10px;
+    Rectangle { x: 4px; y: 6px; width: 1px; height: parent.height - 12px; background: #111111; }
+    Rectangle { x: 5px; y: 6px; width: 1px; height: parent.height - 12px; background: #ffffff12; }
+}
+
+// A top-level menu name in the custom title bar (Windows, Linux).
+component TitleMenuLabel inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    border-radius: 3px;
+    background: ta.pressed ? #ffffff26 : ta.has-hover ? #ffffff16 : transparent;
+    Text { text: root.text; color: ta.has-hover ? #ffffff : #c8c8c8; font-size: 12px; vertical-alignment: center; horizontal-alignment: center; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Minimize / maximize / close in the custom title bar.
+component WinButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> danger;
+    callback clicked;
+    width: 44px;
+    background: ta.has-hover ? (root.danger ? #c42b1c : #ffffff16) : transparent;
+    Image { source: root.icon; width: 10px; height: 10px; colorize: ta.has-hover ? #ffffff : #b8b8b8; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
 // Spotify attribution: the official logo (or the word until the logo file is added) and a link back.
 component SpotifyLink inherits HorizontalLayout {
     in property <image> logo;
@@ -93,15 +121,33 @@ component SpotifyLink inherits HorizontalLayout {
     in property <string> label: "OPEN SPOTIFY";
     in property <bool> arrow: true;
     in property <length> label-size: 10px;
+    // without the label, the logo itself is the link
+    in property <bool> show-label: true;
     callback clicked;
-    spacing: 8px; alignment: start;
+    spacing: root.show-label ? 8px : 5px; alignment: start;
     VerticalLayout {
         alignment: center;
         // Spotify's minimum: 70px wide for the full logo
-        if root.logo.width > 0: Image { source: root.logo; width: max(70px, root.logo-h * root.logo.width / root.logo.height); height: self.width * root.logo.height / root.logo.width; }
-        if root.logo.width == 0: Text { width: 70px; text: "Spotify"; color: #ffffff; font-size: 13px; font-weight: 700; }
+        if root.logo.width > 0: Image {
+            source: root.logo; width: max(70px, root.logo-h * root.logo.width / root.logo.height); height: self.width * root.logo.height / root.logo.width;
+            if !root.show-label: TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+        }
+        if root.logo.width == 0: Text {
+            // reserves the logo's 70 px; next to the box-and-arrow it keeps its own width so they sit together
+            width: root.show-label ? 70px : self.preferred-width; text: "Spotify"; color: #ffffff; font-size: 13px; font-weight: 700;
+            if !root.show-label: TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+        }
     }
-    VerticalLayout {
+    // without the label: a small "opens elsewhere" box-and-arrow after the logo, also a link
+    if !root.show-label: VerticalLayout {
+        alignment: center;
+        Image {
+            source: @image-url("icons/external.svg"); width: 11px; height: 11px;
+            colorize: ext-ta.has-hover ? #ffffff : #9a9a9a;
+            ext-ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+        }
+    }
+    if root.show-label: VerticalLayout {
         alignment: center;
         Text {
             text: root.arrow ? root.label + "  →" : root.label;
@@ -315,11 +361,24 @@ export component AppWindow inherits Window {
     title: "Glovebox";
     preferred-width: 1280px;
     preferred-height: 820px;
-    min-width: 900px;
-    min-height: 600px;
+    // compact mode lets the window shrink to the small player (Rust lowers these while it animates)
+    min-width: root.small-min ? 360px : 900px;
+    min-height: root.small-min ? 360px : 600px;
     background: Pal.base;
     default-font-family: "Noto Sans";
     icon: @image-url("icons/app.png");
+    // Windows and Linux: no system title bar; the menus share one row with the window buttons
+    no-frame: root.custom-frame;
+    resize-border-width: root.custom-frame && !root.maximized && root.art-mode != ArtMode.full ? 5px : 0px;
+    in property <bool> custom-frame;
+    // macOS: a transparent system title bar with Glovebox's row under it (traffic lights stay native)
+    in property <bool> mac-titlebar;
+    // Glovebox draws the top row itself (on every system, unless GLOVEBOX_SYSTEM_TITLEBAR is set)
+    property <bool> has-row: root.custom-frame || root.mac-titlebar;
+    property <length> row-h: root.mac-titlebar ? 28px : 30px;
+    // the title bar slides away in full screen, like a system one does
+    property <length> frame-h: root.has-row && root.art-mode != ArtMode.full ? root.row-h : 0px;
+    animate frame-h { duration: 300ms; easing: cubic-bezier(0.45, 0.0, 0.2, 1.0); }
 
     // ----- state set from Rust -----
     in property <bool> logged-in;
@@ -394,7 +453,13 @@ export component AppWindow inherits Window {
     // 0 = cover in the sidebar, 1 = cover in the player bar; animated, and a stand-in cover morphs between the two
     property <float> mini-t: root.art-mode == ArtMode.mini ? 1 : 0;
     animate mini-t { duration: 440ms; easing: cubic-bezier(0.35, 0.0, 0.2, 1.0); }
-    property <bool> morphing: root.mini-t > 0.002 && root.mini-t < 0.998 && root.art-mode != ArtMode.full && root.has-track;
+    property <bool> morphing: root.mini-t > 0.002 && root.mini-t < 0.998 && root.art-mode != ArtMode.full && root.has-track && !root.compact;
+    // compact mode: only the cover and the stereo. Rust resizes the window in step with compact-t.
+    in property <bool> compact;
+    in property <bool> small-min;
+    property <float> compact-t: root.compact ? 1 : 0;
+    animate compact-t { duration: 320ms; easing: cubic-bezier(0.45, 0.0, 0.2, 1.0); }
+    callback toggle-compact();
     property <bool> vol-flash;
     // what the display shows (shared by the player bar and the full-screen unit)
     property <string> display-title: root.vol-flash ? "VOLUME " + Math.round(root.volume * 30) : root.has-track ? root.now-title : "GLOVEBOX";
@@ -448,6 +513,7 @@ export component AppWindow inherits Window {
     callback open-dashboard();
     callback load-more();
     callback row-select(int, bool, bool);
+    callback clear-selection();                // a click outside the song rows
     callback row-play(int);
     callback row-star(int);
     callback play-view();
@@ -495,7 +561,9 @@ export component AppWindow inherits Window {
     property <length> w-artist: root.flex-w * 0.27;
     property <length> w-album: root.flex-w * 0.33;
 
+    // macOS: the native menu bar. Windows/Linux draw the same menus in the custom title bar (keep both in step).
     MenuBar {
+        visible: !root.custom-frame;
         Menu {
             title: "File";
             MenuItem { title: "New Playlist…"; enabled: root.logged-in || root.demo; activated => { root.open-dialog("new", ""); } }
@@ -514,6 +582,7 @@ export component AppWindow inherits Window {
             MenuItem { title: "Cover in Sidebar"; checkable: true; checked: root.art-mode == ArtMode.sidebar; activated => { root.set-art-mode(ArtMode.sidebar); } }
             MenuItem { title: "Cover in Player Bar"; checkable: true; checked: root.art-mode == ArtMode.mini; activated => { root.set-art-mode(ArtMode.mini); } }
             MenuItem { title: "Full-Screen Cover"; checkable: true; checked: root.art-mode == ArtMode.full; activated => { root.set-art-mode(ArtMode.full); } }
+            MenuItem { title: "Compact Mode"; checkable: true; checked: root.compact; enabled: root.logged-in || root.demo; activated => { root.toggle-compact(); } }
             MenuSeparator { }
             MenuItem { title: "Play Queue"; activated => { root.select-view("queue"); } }
         }
@@ -547,7 +616,7 @@ export component AppWindow inherits Window {
     }
 
     keys := FocusScope {
-        x: 0; y: 0; width: root.width; height: root.height;
+        x: 0; y: root.frame-h; width: root.width; height: root.height - root.frame-h;
         init => { self.focus(); }
         key-pressed(e) => {
             // back / forward: Alt+← / Alt+→ (Windows, Linux), ⌘[ / ⌘] (macOS)
@@ -556,6 +625,9 @@ export component AppWindow inherits Window {
             if root.key(e.text, e.modifiers.control, e.modifiers.shift) { return accept; }
             reject
         }
+
+        // a click on empty space anywhere (nothing else takes it) deselects the songs
+        TouchArea { clicked => { root.clear-selection(); } }
 
         VerticalLayout {
             width: parent.width; height: parent.height;
@@ -613,11 +685,13 @@ export component AppWindow inherits Window {
                     background: Pal.panel;
                     Rectangle { x: parent.width - 1px; width: 1px; background: #141414; }
                     VerticalLayout {
-                        Flickable {
+                        side-flick := Flickable {
                             vertical-stretch: 1;
                             min-height: 60px;
                             max-height: 100000px;
                             content-height: side-list.preferred-height;
+                            // empty space in the sidebar deselects the songs too
+                            TouchArea { height: max(side-list.preferred-height, side-flick.height); clicked => { root.clear-selection(); } }
                             side-list := VerticalLayout {
                                 padding-bottom: 8px;
                                 HorizontalLayout { padding-left: 14px; SideHeader { text: "MAIN"; } }
@@ -682,15 +756,18 @@ export component AppWindow inherits Window {
                             Rectangle { y: 1px; height: 1px; background: #ffffff10; }
                             HorizontalLayout {
                                 padding-left: 10px; padding-right: 5px; spacing: 4px;
-                                SpotifyLink { logo: root.spotify-logo; logo-h: 21px; arrow: false; label-size: 9px; clicked => { root.open-spotify-now(); } }
+                                SpotifyLink { logo: root.spotify-logo; logo-h: 21px; show-label: false; clicked => { root.open-spotify-now(); } }
                                 Rectangle { horizontal-stretch: 1; }
-                                VerticalLayout {
+                                // the view buttons live in the title bar row; here only without one
+                                if !root.has-row: Divider { }
+                                if !root.has-row: VerticalLayout {
                                     alignment: center;
                                     HorizontalLayout {
                                         spacing: 2px;
                                         if root.art-mode == ArtMode.sidebar: Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/tobar.svg"); icon-size: 12px; clicked => { root.set-art-mode(ArtMode.mini); } }
                                         if root.art-mode != ArtMode.sidebar: Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/tosidebar.svg"); icon-size: 12px; clicked => { root.set-art-mode(ArtMode.sidebar); } }
                                         Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/fullscreen.svg"); icon-size: 12px; clicked => { root.set-art-mode(ArtMode.full); } }
+                                        Bevel { horizontal-stretch: 0; height: 20px; pad: 7px; text: "compact"; font-size: 11px; on: root.compact; clicked => { root.toggle-compact(); } }
                                     }
                                 }
                             }
@@ -895,6 +972,12 @@ export component AppWindow inherits Window {
                                 y: parent.height - 24px; x: parent.width - self.width - 14px; height: 20px;
                                 text: "Loading more…"; color: #8d8d8d; font-size: 11px;
                             }
+                            // empty space below the last song deselects
+                            TouchArea {
+                                y: min(parent.height, root.tracks.length * 24px);
+                                height: max(0px, parent.height - self.y);
+                                clicked => { root.clear-selection(); }
+                            }
                             // empty-space drop target: append at the end
                             if root.view-editable: Rectangle {
                                 y: min(parent.height, root.tracks.length * 24px);
@@ -940,19 +1023,25 @@ export component AppWindow inherits Window {
                 Rectangle { y: 0; height: 1px; background: #050505; }
                 Rectangle { y: 1px; height: 1px; background: #ffffff2a; }
                 Rectangle { y: parent.height - 1px; height: 1px; background: #000000; }
+                // compact mode: the cover's glow spreads over the whole bar
+                if root.compact-t > 0.001: Rectangle {
+                    opacity: root.compact-t;
+                    background: root.has-track ? @linear-gradient(180deg, root.tint.with-alpha(0.22) 0%, root.tint.with-alpha(0.0) 100%) : transparent;
+                }
                 HorizontalLayout {
                     // transport, sitting under the cover
                     transport := Rectangle {
-                        property <float> mini: root.mini-t;
-                        width: 220px + 32px * self.mini;
-                        // the cover's colour glows faintly through the metal
-                        Rectangle { background: root.has-track ? @linear-gradient(180deg, root.tint.with-alpha(0.22) 0%, root.tint.with-alpha(0.0) 100%) : transparent; }
+                        // the small cover in the bar isn't needed in compact mode (the big one is right above)
+                        property <float> mini: root.mini-t * (1 - root.compact-t);
+                        width: (220px + 32px * self.mini) * (1 - root.compact-t) + 130px * root.compact-t;
+                        // the cover's colour glows faintly through the metal (in compact mode across the whole bar)
+                        Rectangle { opacity: 1 - root.compact-t; background: root.has-track ? @linear-gradient(180deg, root.tint.with-alpha(0.22) 0%, root.tint.with-alpha(0.0) 100%) : transparent; }
                         // screws
                         for sx in [7px, parent.width - 13px]: Screw { x: sx; y: parent.height / 2 - 3px; }
                         Rectangle { x: parent.width - 2px; width: 1px; background: #0a0a0a; }
                         Rectangle { x: parent.width - 1px; width: 1px; background: #ffffff14; }
                         HorizontalLayout {
-                            padding-left: 37px - 17px * transport.mini;
+                            padding-left: (37px - 17px * transport.mini) * (1 - root.compact-t) + 16px * root.compact-t;
                             alignment: start;
                             // the small cover rises up out of the bar when the big one is minimized
                             Rectangle {
@@ -974,7 +1063,7 @@ export component AppWindow inherits Window {
                                     TouchArea { mouse-cursor: pointer; clicked => { root.set-art-mode(ArtMode.full); } }
                                 }
                             }
-                            Transport { playing: root.playing; prev => { root.prev(); } play => { root.toggle-play(); } next => { root.next(); } }
+                            Transport { compact: root.compact-t; playing: root.playing; prev => { root.prev(); } play => { root.toggle-play(); } next => { root.next(); } }
                         }
                     }
 
@@ -999,7 +1088,8 @@ export component AppWindow inherits Window {
                     // keys and the volume knob, on one line with their labels on one baseline
                     KeyBank {
                         horizontal-stretch: 0;
-                        padding-right: 8px;
+                        pad-right: 8px;
+                        compact: root.compact-t;
                         starred: root.now-starred; has-track: root.has-track; shuffle: root.shuffle; repeat: root.repeat;
                         remote: root.device-name != "This computer"; volume: root.volume;
                         like => { root.star-now(); }
@@ -1012,6 +1102,54 @@ export component AppWindow inherits Window {
                 vol-timer := Timer {
                     interval: 1500ms; running: false;
                     triggered => { root.vol-flash = false; self.running = false; }
+                }
+            }
+        }
+
+        // ---------------- compact mode: the cover above the stereo ----------------
+        if root.compact-t > 0.001: Rectangle {
+            x: 0; y: 0; width: parent.width; height: parent.height - 86px;
+            // opaque for most of the way, so the squeezed full layout never shows through
+            opacity: min(1, root.compact-t * 2.5);
+            background: #141414;
+            TouchArea { }
+            VerticalLayout {
+                // Spotify attribution, and the cover's buttons (nothing sits on the artwork).
+                // With Glovebox's own title bar row they sit up there instead.
+                if !root.has-row: Rectangle {
+                    height: 30px;
+                    background: @linear-gradient(180deg, #2e2e2e 0%, #232323 100%);
+                    Rectangle { y: parent.height - 1px; height: 1px; background: #111111; }
+                    HorizontalLayout {
+                        padding-left: 10px; padding-right: 5px; spacing: 4px;
+                        SpotifyLink { logo: root.spotify-logo; logo-h: 21px; show-label: false; clicked => { root.open-spotify-now(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        Divider { }
+                        VerticalLayout {
+                            horizontal-stretch: 0;
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: 2px;
+                                Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/fullscreen.svg"); icon-size: 12px; clicked => { root.set-art-mode(ArtMode.full); } }
+                                Bevel { horizontal-stretch: 0; height: 20px; pad: 7px; text: "compact"; font-size: 11px; on: root.compact; clicked => { root.toggle-compact(); } }
+                            }
+                        }
+                    }
+                }
+                // the cover: as big as fits, square, sliding sideways on track change
+                art := Rectangle {
+                    property <length> side: min(self.width, self.height);
+                    background: #141414;
+                    Rectangle {
+                        x: (parent.width - parent.side) / 2; y: (parent.height - parent.side) / 2;
+                        width: parent.side; height: parent.side;
+                        clip: true;
+                        background: #1c1c1c;
+                        Cover { x: (-1 - root.slide) * art.side; width: art.side; height: art.side; source: root.prev-cover; tint: root.tint; }
+                        Cover { x: (0 - root.slide) * art.side; width: art.side; height: art.side; source: root.now-cover; tint: root.tint; }
+                        Cover { x: (1 - root.slide) * art.side; width: art.side; height: art.side; source: root.next-cover; tint: root.tint; }
+                        TouchArea { double-clicked => { root.set-art-mode(ArtMode.full); } }
+                    }
                 }
             }
         }
@@ -1034,7 +1172,7 @@ export component AppWindow inherits Window {
     full-layer := Rectangle {
         property <float> on: root.art-mode == ArtMode.full ? 1 : 0;
         animate on { duration: 340ms; easing: cubic-bezier(0.2, 0.7, 0.2, 1.0); }
-        x: 0; y: 0; width: root.width; height: root.height;
+        x: 0; y: root.frame-h; width: root.width; height: root.height - root.frame-h;
         visible: self.on > 0.005;
         opacity: self.on;
         background: @linear-gradient(180deg, root.tint.darker(0.35) 0%, #0e0e0e 75%);
@@ -1120,37 +1258,67 @@ export component AppWindow inherits Window {
     }
 
     // ---------------- dialogs ----------------
-    if root.dialog != "": Rectangle {
-        x: 0; y: 0; width: root.width; height: root.height;
+    // `dialog` says which dialog is open; `dlg-kind` keeps showing it while it animates away
+    property <string> dlg-kind;
+    // OK / Enter in a dialog
+    callback dialog-accept();
+    dialog-accept => {
+        if root.dlg-kind == "new" { root.create-playlist(root.dialog-text); }
+        else if root.dlg-kind == "rename" { root.rename-playlist(root.dialog-target, root.dialog-text); }
+        else if root.dlg-kind == "desc" { root.describe-playlist(root.dialog-target, root.dialog-text); }
+        else if root.dlg-kind == "delete" { root.delete-playlist(root.dialog-target); }
+        root.dialog = "";
+    }
+    // the update popup (Rust sets these when GitHub has a newer release)
+    in property <string> update-version;
+    in property <string> update-current;
+    in property <string> update-notes;
+    in property <string> update-error;
+    in property <int> update-state;           // 0 offered, 1 installing, 2 installed (restart), 3 failed
+    in-out property <bool> update-notes-open;
+    callback update-press();
+    callback update-skip();
+    callback update-sound(bool);              // true: pressed, false: released
+    changed dialog => { if root.dialog != "" { root.dlg-kind = root.dialog; } }
+    property <float> dlg-fade: root.dialog != "" ? 1 : 0;
+    animate dlg-fade { duration: 160ms; easing: ease-out; }
+    property <float> dlg-rise: root.dialog != "" ? 0 : 1;
+    animate dlg-rise { duration: 220ms; easing: cubic-bezier(0.2, 0.7, 0.2, 1.0); }
+    Timer {
+        interval: 230ms;
+        running: root.dialog == "" && root.dlg-kind != "";
+        triggered => { root.dlg-kind = ""; }
+    }
+    if root.dlg-kind != "": Rectangle {
+        x: 0; y: root.frame-h; width: root.width; height: root.height - root.frame-h;
         background: #00000090;
-        opacity: 0;
-        animate opacity { duration: 160ms; easing: ease-out; }
-        property <length> drop: 16px;
-        animate drop { duration: 220ms; easing: cubic-bezier(0.2, 0.7, 0.2, 1.0); }
-        init => { self.opacity = 1; self.drop = 0px; }
-        TouchArea { clicked => { root.dialog = ""; } }
+        // opens: fades in and settles 16px up; closes: the same, backwards
+        opacity: root.dlg-fade;
+        property <length> drop: 16px * root.dlg-rise;
+        TouchArea { clicked => { if !(root.dlg-kind == "update" && root.update-state == 1) { root.dialog = ""; } } }
         Rectangle {
-            width: root.dialog == "about" || root.dialog == "devices" || root.dialog == "soloist" ? 460px : 380px;
+            width: root.dlg-kind == "update" ? 480px : root.dlg-kind == "about" || root.dlg-kind == "devices" || root.dlg-kind == "soloist" ? 460px : 380px;
             height: dlg.preferred-height;
             x: (parent.width - self.width) / 2; y: max(40px, (parent.height - self.height) / 2 - 40px) + parent.drop;
-            border-radius: 5px; border-width: 1px; border-color: #0c0c0c;
+            border-radius: 12px; border-width: 1px; border-color: #0c0c0c;
             background: @linear-gradient(180deg, #4a4a4a 0%, #333333 100%);
             drop-shadow-blur: 24px; drop-shadow-color: #000000c0;
             TouchArea { }
             dlg := VerticalLayout {
                 padding: 18px; spacing: 12px;
                 Text {
-                    text: root.dialog == "new" ? "New playlist"
-                        : root.dialog == "rename" ? "Rename playlist"
-                        : root.dialog == "desc" ? "Playlist description"
-                        : root.dialog == "delete" ? "Delete playlist?"
-                        : root.dialog == "add" ? "Add " + root.sel-count + (root.sel-count == 1 ? " song" : " songs") + " to…"
-                        : root.dialog == "devices" ? "Play on"
-                        : root.dialog == "soloist" ? "Play on this computer"
+                    text: root.dlg-kind == "new" ? "New playlist"
+                        : root.dlg-kind == "rename" ? "Rename playlist"
+                        : root.dlg-kind == "desc" ? "Playlist description"
+                        : root.dlg-kind == "delete" ? "Delete playlist?"
+                        : root.dlg-kind == "add" ? "Add " + root.sel-count + (root.sel-count == 1 ? " song" : " songs") + " to…"
+                        : root.dlg-kind == "devices" ? "Play on"
+                        : root.dlg-kind == "soloist" ? "Play on this computer"
+                        : root.dlg-kind == "update" ? "Glovebox " + root.update-version + " is available"
                         : "About Glovebox";
                     color: #ffffff; font-size: 16px; font-weight: 700;
                 }
-                if root.dialog == "new": HorizontalLayout {
+                if root.dlg-kind == "new": HorizontalLayout {
                     spacing: 12px;
                     // the picture: click to choose one from this computer
                     Rectangle {
@@ -1172,22 +1340,22 @@ export component AppWindow inherits Window {
                             text <=> root.dialog-text;
                             placeholder: "Playlist name";
                             init => { self.focus(); }
-                            accepted => { ok.clicked(); }
+                            accepted => { root.dialog-accept(); }
                         }
                         Text { text: "Click the square to add a picture from this computer (optional)."; color: #9a9a9a; font-size: 11px; wrap: word-wrap; }
                     }
                 }
-                if root.dialog == "rename" || root.dialog == "desc": Field {
+                if root.dlg-kind == "rename" || root.dlg-kind == "desc": Field {
                     text <=> root.dialog-text;
-                    placeholder: root.dialog == "desc" ? "Description" : "Playlist name";
+                    placeholder: root.dlg-kind == "desc" ? "Description" : "Playlist name";
                     init => { self.focus(); }
-                    accepted => { ok.clicked(); }
+                    accepted => { root.dialog-accept(); }
                 }
-                if root.dialog == "delete": Text {
+                if root.dlg-kind == "delete": Text {
                     text: "“" + root.dialog-text + "” will be removed from your library. Spotify keeps deleted playlists recoverable for a while from your account page.";
                     color: #d0d0d0; wrap: word-wrap; font-size: Pal.font;
                 }
-                if root.dialog == "add": Rectangle {
+                if root.dlg-kind == "add": Rectangle {
                     height: min(320px, (root.playlists.length + 2) * 26px);
                     border-width: 1px; border-color: #111111; background: #2a2a2a;
                     Flickable {
@@ -1203,10 +1371,10 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-                if root.dialog == "devices" && root.devices-note != "": Text {
+                if root.dlg-kind == "devices" && root.devices-note != "": Text {
                     text: root.devices-note; color: #f0d48a; wrap: word-wrap; font-size: Pal.font;
                 }
-                if root.dialog == "devices": Rectangle {
+                if root.dlg-kind == "devices": Rectangle {
                     height: min(300px, max(2, root.devices.length) * 30px + 4px);
                     border-width: 1px; border-color: #111111; background: #2a2a2a;
                     Flickable {
@@ -1234,14 +1402,14 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-                if root.dialog == "devices": Text {
+                if root.dlg-kind == "devices": Text {
                     text: "Other devices appear here when the Spotify app is open on them: on this computer, your phone, or a speaker. Open the Spotify app, then press Refresh.";
                     color: #a8a8a8; wrap: word-wrap; font-size: 12px;
                 }
-                if root.dialog == "soloist" && root.soloist-msg != "" && root.soloist-stage != "pair": Text {
+                if root.dlg-kind == "soloist" && root.soloist-msg != "" && root.soloist-stage != "pair": Text {
                     text: root.soloist-msg; color: root.soloist-stage == "error" ? #ffb38a : #f0d48a; wrap: word-wrap; font-size: Pal.font;
                 }
-                if root.dialog == "soloist" && (root.soloist-stage == "key" || root.soloist-stage == "error"): VerticalLayout {
+                if root.dlg-kind == "soloist" && (root.soloist-stage == "key" || root.soloist-stage == "error"): VerticalLayout {
                     spacing: 10px;
                     Text {
                         text: "Glovebox plays through Spotify Soloist, Spotify's own player. Glovebox downloads it from Spotify and runs it in the background. It needs a personal key, made once:";
@@ -1258,7 +1426,7 @@ export component AppWindow inherits Window {
                     Field { text <=> root.soloist-key; placeholder: "Paste your Soloist API key"; accepted => { root.soloist-setup(); } }
                     Text { text: "The key is stored only on this computer, in Glovebox's settings file."; color: #8d8d8d; wrap: word-wrap; font-size: 12px; }
                 }
-                if root.dialog == "soloist" && root.soloist-stage == "working": HorizontalLayout {
+                if root.dlg-kind == "soloist" && root.soloist-stage == "working": HorizontalLayout {
                     spacing: 10px;
                     Rectangle {
                         width: 8px;
@@ -1270,7 +1438,7 @@ export component AppWindow inherits Window {
                     }
                     Text { text: "Working…"; color: #d6d6d6; font-size: Pal.font; }
                 }
-                if root.dialog == "soloist" && root.soloist-stage == "pair": VerticalLayout {
+                if root.dlg-kind == "soloist" && root.soloist-stage == "pair": VerticalLayout {
                     spacing: 10px;
                     Text { text: "One last step: pair it with your account."; color: #ffffff; font-size: 14px; font-weight: 700; }
                     Text {
@@ -1294,7 +1462,44 @@ export component AppWindow inherits Window {
                         color: #a8a8a8; wrap: word-wrap; font-size: 12px;
                     }
                 }
-                if root.dialog == "about": VerticalLayout {
+                // a newer Glovebox on GitHub
+                if root.dlg-kind == "update": VerticalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: root.update-state == 2 ? "Glovebox " + root.update-version + " is installed. Restart to use it."
+                            : root.update-state == 1 ? "Downloading and installing " + root.update-version + "…"
+                            : "You have " + root.update-current + ".";
+                        color: #d0d0d0; wrap: word-wrap; font-size: Pal.font;
+                    }
+                    if root.update-error != "": Text { text: root.update-error; color: #ffb38a; wrap: word-wrap; font-size: 12px; }
+                    if root.update-notes-open: Rectangle {
+                        height: min(220px, notes-text.preferred-height + 16px);
+                        border-radius: 4px; border-width: 1px; border-color: #111111; background: #2a2a2a;
+                        Flickable {
+                            x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px;
+                            content-height: notes-text.preferred-height;
+                            notes-text := Text { width: parent.width; text: root.update-notes; color: #d6d6d6; wrap: word-wrap; font-size: 12px; }
+                        }
+                    }
+                    // room for the button's light to spill
+                    HorizontalLayout {
+                        alignment: center; padding-top: 24px; padding-bottom: 26px;
+                        PlasticButton {
+                            text: root.update-state == 1 ? "Installing..." : root.update-state == 2 ? "RESTART" : root.update-state == 3 ? "DOWNLOAD" : "UPDATE";
+                            busy: root.update-state == 1;
+                            green: root.update-state == 2;
+                            pressed-down => { root.update-sound(true); }
+                            released => { root.update-sound(false); }
+                            clicked => { root.update-press(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px; alignment: start;
+                        Bevel { text: "What's new"; on: root.update-notes-open; clicked => { root.update-notes-open = !root.update-notes-open; } }
+                        if root.update-state == 0 || root.update-state == 3: Bevel { text: "Skip this version"; clicked => { root.update-skip(); } }
+                    }
+                }
+                if root.dlg-kind == "about": VerticalLayout {
                     spacing: 10px;
                     Text {
                         text: "A classic-style desktop player for Spotify. Library and playlists use the Spotify Web API with your own Client ID; audio plays through Spotify Soloist, Spotify's own player.\n\nGlovebox is not affiliated with or endorsed by Spotify.";
@@ -1302,40 +1507,36 @@ export component AppWindow inherits Window {
                     }
                     AboutSlint { height: 110px; }
                 }
-                HorizontalLayout {
+                if root.dlg-kind != "update": HorizontalLayout {
                     alignment: end; spacing: 8px;
-                    if root.dialog == "soloist" && (root.soloist-stage == "key" || root.soloist-stage == "error"): Bevel {
+                    if root.dlg-kind == "soloist" && (root.soloist-stage == "key" || root.soloist-stage == "error"): Bevel {
                         text: root.soloist-stage == "error" ? "Try Again" : "Set Up"; bold: true;
                         enabled: root.soloist-key != "";
                         clicked => { root.soloist-setup(); }
                     }
-                    if root.dialog == "devices": Bevel { text: root.devices-loading ? "Refreshing…" : "Refresh"; enabled: !root.devices-loading; clicked => { root.refresh-devices(); } }
-                    if root.dialog != "about" && root.dialog != "add" && root.dialog != "devices" && root.dialog != "soloist": Bevel { text: "Cancel"; clicked => { if root.dialog == "new" { root.forget-new-cover(); } root.dialog = ""; } }
-                    ok := Bevel {
-                        text: root.dialog == "delete" ? "Delete" : root.dialog == "about" || root.dialog == "add" || root.dialog == "devices" || root.dialog == "soloist" ? "Close" : "OK";
+                    if root.dlg-kind == "devices": Bevel { text: root.devices-loading ? "Refreshing…" : "Refresh"; enabled: !root.devices-loading; clicked => { root.refresh-devices(); } }
+                    if root.dlg-kind != "about" && root.dlg-kind != "add" && root.dlg-kind != "devices" && root.dlg-kind != "soloist": Bevel { text: "Cancel"; clicked => { if root.dlg-kind == "new" { root.forget-new-cover(); } root.dialog = ""; } }
+                    Bevel {
+                        text: root.dlg-kind == "delete" ? "Delete" : root.dlg-kind == "about" || root.dlg-kind == "add" || root.dlg-kind == "devices" || root.dlg-kind == "soloist" ? "Close" : "OK";
                         bold: true;
-                        clicked => {
-                            if root.dialog == "new" { root.create-playlist(root.dialog-text); }
-                            else if root.dialog == "rename" { root.rename-playlist(root.dialog-target, root.dialog-text); }
-                            else if root.dialog == "desc" { root.describe-playlist(root.dialog-target, root.dialog-text); }
-                            else if root.dialog == "delete" { root.delete-playlist(root.dialog-target); }
-                            root.dialog = "";
-                        }
+                        clicked => { root.dialog-accept(); }
                     }
                 }
             }
         }
+        // closing: the fading dialog takes no more clicks
+        if root.dialog == "": TouchArea { }
     }
 
     // ---------------- login ----------------
     if !root.logged-in && !root.demo: Rectangle {
-        x: 0; y: 0; width: root.width; height: root.height;
+        x: 0; y: root.frame-h; width: root.width; height: root.height - root.frame-h;
         background: @linear-gradient(180deg, #3a3a3a 0%, #1c1c1c 100%);
         TouchArea { }
         Rectangle {
             width: 520px; height: login-col.preferred-height;
             x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-            border-radius: 6px; border-width: 1px; border-color: #0c0c0c;
+            border-radius: 12px; border-width: 1px; border-color: #0c0c0c;
             background: @linear-gradient(180deg, #4a4a4a 0%, #343434 100%);
             drop-shadow-blur: 30px; drop-shadow-color: #000000c0;
             login-col := VerticalLayout {
@@ -1384,4 +1585,115 @@ export component AppWindow inherits Window {
             }
         }
     }
+
+    // ---------------- title bar: icon, menus (Windows, Linux), the cover's view buttons, window buttons ----------------
+    // macOS: the same row under a transparent title bar; the traffic lights and the menu bar stay the system's.
+    if root.has-row && root.frame-h > 0.5px: Rectangle {
+        x: 0; y: root.frame-h - root.row-h; width: root.width; height: root.row-h;
+        background: @linear-gradient(180deg, #2e2e2e 0%, #262626 100%);
+        // drag to move the window, double-click to maximize or restore
+        WindowMoveArea {
+            TouchArea { double-clicked => { root.maximized = !root.maximized; } }
+        }
+        if root.custom-frame: HorizontalLayout {
+            padding-left: 10px; spacing: 2px; alignment: start;
+            VerticalLayout {
+                alignment: center; padding-right: 6px;
+                Image { source: @image-url("icons/app.png"); width: 16px; height: 16px; }
+            }
+            Rectangle {
+                width: 38px;
+                file-m := ContextMenuArea {
+                    Menu {
+                        MenuItem { title: "New Playlist…"; enabled: root.logged-in || root.demo; activated => { root.open-dialog("new", ""); } }
+                        MenuSeparator { }
+                        MenuItem { title: root.logged-in || root.demo ? "Log Out" : "Log In"; activated => { if root.logged-in || root.demo { root.logout(); } else { root.login(); } } }
+                    }
+                    TitleMenuLabel { y: 4px; height: parent.height - 8px; text: "File"; clicked => { file-m.show({ x: 0, y: 26px }); } }
+                }
+            }
+            Rectangle {
+                width: 40px;
+                edit-m := ContextMenuArea {
+                    Menu {
+                        MenuItem { title: "Add Selected to Playlist…"; enabled: root.sel-count > 0; activated => { root.open-dialog("add", ""); } }
+                        MenuItem { title: "Remove Selected from Playlist"; enabled: root.sel-count > 0 && root.view-editable; activated => { root.remove-selected(); } }
+                        MenuItem { title: "Move Selected Up"; enabled: root.sel-count > 0 && root.view-editable; activated => { root.move-selected(-1); } }
+                        MenuItem { title: "Move Selected Down"; enabled: root.sel-count > 0 && root.view-editable; activated => { root.move-selected(1); } }
+                    }
+                    TitleMenuLabel { y: 4px; height: parent.height - 8px; text: "Edit"; clicked => { edit-m.show({ x: 0, y: 26px }); } }
+                }
+            }
+            Rectangle {
+                width: 44px;
+                view-m := ContextMenuArea {
+                    Menu {
+                        MenuItem { title: "Cover in Sidebar"; checkable: true; checked: root.art-mode == ArtMode.sidebar; activated => { root.set-art-mode(ArtMode.sidebar); } }
+                        MenuItem { title: "Cover in Player Bar"; checkable: true; checked: root.art-mode == ArtMode.mini; activated => { root.set-art-mode(ArtMode.mini); } }
+                        MenuItem { title: "Full-Screen Cover"; checkable: true; checked: root.art-mode == ArtMode.full; activated => { root.set-art-mode(ArtMode.full); } }
+                        MenuItem { title: "Compact Mode"; checkable: true; checked: root.compact; enabled: root.logged-in || root.demo; activated => { root.toggle-compact(); } }
+                        MenuSeparator { }
+                        MenuItem { title: "Play Queue"; activated => { root.select-view("queue"); } }
+                    }
+                    TitleMenuLabel { y: 4px; height: parent.height - 8px; text: "View"; clicked => { view-m.show({ x: 0, y: 26px }); } }
+                }
+            }
+            Rectangle {
+                width: 64px;
+                play-m := ContextMenuArea {
+                    Menu {
+                        MenuItem { title: root.playing ? "Pause" : "Play"; activated => { root.toggle-play(); } }
+                        MenuItem { title: "Next"; activated => { root.next(); } }
+                        MenuItem { title: "Previous"; activated => { root.prev(); } }
+                        MenuSeparator { }
+                        MenuItem { title: "Shuffle"; checkable: true; checked: root.shuffle; activated => { root.toggle-shuffle(); } }
+                        MenuItem { title: "Repeat"; checkable: true; checked: root.repeat; activated => { root.toggle-repeat(); } }
+                        MenuSeparator { }
+                        MenuItem { title: "Play On…"; enabled: !root.demo; activated => { root.open-devices(); } }
+                    }
+                    TitleMenuLabel { y: 4px; height: parent.height - 8px; text: "Playback"; clicked => { play-m.show({ x: 0, y: 26px }); } }
+                }
+            }
+            Rectangle {
+                width: 42px;
+                help-m := ContextMenuArea {
+                    Menu {
+                        MenuItem { title: "About Glovebox"; activated => { root.dialog = "about"; } }
+                    }
+                    TitleMenuLabel { y: 4px; height: parent.height - 8px; text: "Help"; clicked => { help-m.show({ x: 0, y: 26px }); } }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            padding-right: root.custom-frame ? 0px : 8px;
+            // the cover's view buttons (and in compact mode Spotify's logo), each group set off by a groove
+            if root.has-track || root.compact: HorizontalLayout {
+                if root.custom-frame: Divider { }
+                if root.compact: HorizontalLayout {
+                    padding-left: 4px;
+                    SpotifyLink { logo: root.spotify-logo; logo-h: 21px; show-label: false; clicked => { root.open-spotify-now(); } }
+                    Divider { }
+                }
+                VerticalLayout {
+                    alignment: center; padding-left: 2px; padding-right: 2px;
+                    HorizontalLayout {
+                        spacing: 2px;
+                        if !root.compact && root.art-mode == ArtMode.sidebar: Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/tobar.svg"); icon-size: 12px; enabled: root.has-track; clicked => { root.set-art-mode(ArtMode.mini); } }
+                        if !root.compact && root.art-mode != ArtMode.sidebar: Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/tosidebar.svg"); icon-size: 12px; enabled: root.has-track; clicked => { root.set-art-mode(ArtMode.sidebar); } }
+                        Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/fullscreen.svg"); icon-size: 12px; enabled: root.has-track; clicked => { root.set-art-mode(ArtMode.full); } }
+                        Bevel { horizontal-stretch: 0; height: 20px; pad: 7px; text: "compact"; font-size: 11px; on: root.compact; clicked => { root.toggle-compact(); } }
+                    }
+                }
+                if root.custom-frame: Divider { }
+            }
+            if root.custom-frame: HorizontalLayout {
+                WinButton { icon: @image-url("icons/win-min.svg"); clicked => { root.minimized = true; } }
+                WinButton { icon: root.maximized ? @image-url("icons/win-restore.svg") : @image-url("icons/win-max.svg"); clicked => { root.maximized = !root.maximized; } }
+                WinButton { icon: @image-url("icons/win-close.svg"); danger: true; clicked => { root.close(); } }
+            }
+        }
+    }
+    // a hairline around the frameless window (not when maximized)
+    if root.custom-frame && !root.maximized && root.art-mode != ArtMode.full: Rectangle { border-width: 1px; border-color: #0a0a0a; }
 }

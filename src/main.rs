@@ -2,8 +2,10 @@
 
 mod api;
 mod demo;
+mod fx;
 mod media;
 mod soloist;
+mod update;
 
 slint::include_modules!();
 
@@ -48,6 +50,14 @@ struct Config {
     /// The song playing when Glovebox was last used, where it was played from, and how far in.
     #[serde(default)]
     last: Option<LastPlayed>,
+    /// Compact mode (just the cover and the stereo), and the window size to go back to.
+    #[serde(default)]
+    compact: bool,
+    #[serde(default)]
+    normal_size: Option<(f32, f32)>,
+    /// A release the user chose to skip ("v0.7.0"); not offered again.
+    #[serde(default)]
+    skip_version: String,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -128,6 +138,13 @@ struct View {
 
 struct App {
     ui: AppWindow,
+    /// Window size (physical) to return to when leaving compact mode, and whether it was maximized.
+    normal_size: Option<slint::PhysicalSize>,
+    max_before_compact: bool,
+    /// Window position and size before full screen (Windows/Linux, where Glovebox animates into it).
+    pre_full: Option<(slint::PhysicalPosition, slint::PhysicalSize)>,
+    /// A newer release offered in the update popup.
+    update: Option<update::Release>,
     model: Rc<VecModel<Track>>,
     mode: Mode,
     cfg: Config,
@@ -578,16 +595,58 @@ impl App {
         self.ui.set_position_ms(l.pos_ms as i32);
         self.resume_pending = true;
         self.saved_last = (l.track.uri.clone(), l.view.clone());
+        if l.track.artist.is_empty() || l.track.album.is_empty() {
+            self.fill_details(&l.track);
+        }
         self.restore = Some(l);
         self.refresh_now();
     }
 
+    /// A song known only by its URI and title (Spotify's player reports some that way): fetch
+    /// the full details and put them in place wherever it still is, including the saved
+    /// "last played".
+    fn fill_details(&mut self, t: &TrackInfo) {
+        let id = if t.id.is_empty() { t.uri.rsplit(':').next().unwrap_or("").to_string() } else { t.id.clone() };
+        let (Some(api), false) = (self.api.clone(), id.is_empty()) else { return };
+        let uri = t.uri.clone();
+        spawn(async move { api.track(&id).await }, move |a, r| {
+            let full = match r {
+                Ok(f) => f,
+                Err(e) => {
+                    log_line(&format!("couldn't fetch song details for {uri}: {e}"));
+                    return;
+                }
+            };
+            for c in a.ctx.iter_mut().filter(|c| c.uri == uri) {
+                *c = full.clone();
+            }
+            if let Some(r) = a.restore.as_mut().filter(|r| r.track.uri == uri) {
+                r.track = full.clone();
+            }
+            if let Some(l) = a.cfg.last.as_mut().filter(|l| l.track.uri == uri) {
+                l.track = full.clone();
+                save_config(&a.cfg);
+            }
+            a.refresh_now();
+        });
+    }
+
     fn try_restore(&mut self) {
         let Some(r) = self.restore.clone() else { return };
-        if self.view.loading || self.view_key() != r.view {
+        // a song saved without its list (older builds could lose it): adopt the first list
+        // that opens, if the song is in it
+        let unknown = r.view.is_empty();
+        if self.view.loading || (!unknown && self.view_key() != r.view) {
             return;
         }
         self.restore = None;
+        if unknown {
+            if !self.view.tracks.iter().any(|t| t.uri == r.track.uri) {
+                return;
+            }
+            self.ctx_key = self.view_key();
+            self.ctx_view = self.view.id.clone();
+        }
         // only if the user hasn't started something else meanwhile
         let untouched = self.ctx.len() == 1 && self.current().map(|c| c.uri == r.track.uri).unwrap_or(false);
         if !untouched {
@@ -616,6 +675,9 @@ impl App {
             return;
         }
         let Some(t) = self.current().cloned() else { return };
+        if t.artist.is_empty() {
+            return; // fill_details is fetching it; save once it's complete
+        }
         let key = self.ctx_key.clone();
         let pos = self.ui.get_position_ms().max(0) as u32;
         self.save_tick += 1;
@@ -1583,6 +1645,16 @@ impl App {
         self.refresh_flags();
     }
 
+    /// A click outside the song rows.
+    fn clear_selection(&mut self) {
+        if self.sel.is_empty() {
+            return;
+        }
+        self.sel.clear();
+        self.anchor = None;
+        self.refresh_flags();
+    }
+
     fn selected_tracks(&self) -> Vec<TrackInfo> {
         self.sel.iter().filter_map(|&i| self.view.tracks.get(i).cloned()).collect()
     }
@@ -2153,6 +2225,10 @@ impl App {
     }
 
     fn sync_remote(&mut self, st: api::RemoteState) {
+        // a restored song waiting for Play stays, unless the device really plays something
+        if self.resume_pending && !st.is_playing {
+            return;
+        }
         if !st.device_id.is_empty() {
             if let Output::Remote { id, .. } = &self.output {
                 if *id != st.device_id {
@@ -2201,19 +2277,8 @@ impl App {
                     if let Some(t) = track {
                         // Spotify's player sometimes reports a song without its artist (e.g. its
                         // remembered song at startup): fetch the full details.
-                        if (t.artist.is_empty() || t.album.is_empty()) && !t.id.is_empty() {
-                            if let Some(api) = self.api.clone() {
-                                let id = t.id.clone();
-                                let u = t.uri.clone();
-                                spawn(async move { api.track(&id).await }, move |a, r| {
-                                    let Ok(full) = r else { return };
-                                    let Some(&i) = a.order.get(a.opos) else { return };
-                                    if a.ctx.get(i).map(|c| c.uri == u).unwrap_or(false) {
-                                        a.ctx[i] = full;
-                                        a.refresh_now();
-                                    }
-                                });
-                            }
+                        if t.artist.is_empty() || t.album.is_empty() {
+                            self.fill_details(&t);
                         }
                         self.ctx = vec![t];
                         self.order = vec![0];
@@ -2378,6 +2443,13 @@ impl App {
                 if !ours || !active {
                     return;
                 }
+                // After a restart Glovebox shows the remembered song, paused, in its playlist.
+                // Soloist reports its own remembered song when it starts; unless it's actually
+                // playing, that mustn't replace ours (it used to: one song, no artist, no next/prev).
+                let playing = status == "playing" || status == "buffering";
+                if self.resume_pending && !playing {
+                    return;
+                }
                 if let Some((uri, t)) = item {
                     self.follow_uri(&uri, t);
                 }
@@ -2390,7 +2462,8 @@ impl App {
                 self.ui.set_playing(status == "playing" || status == "buffering");
             }
             Ev::Track(uri, t) => {
-                if ours {
+                // see Ev::State: a report while the restored song waits for Play isn't playback
+                if ours && !self.resume_pending {
                     self.solo_active = true;
                     // Ignore a late report about the previous song right after Glovebox asked for a new one.
                     let stale = Instant::now() < self.quiet_until && self.current().map(|c| c.uri != uri).unwrap_or(false);
@@ -3140,7 +3213,10 @@ impl App {
                         if known && !view.is_empty() && view != "queue" {
                             a.navigate(&view);
                         } else {
-                            a.restore = None;
+                            // no list to go back to: try_restore attaches the song if it's in this one
+                            if !view.is_empty() {
+                                a.restore = None;
+                            }
                             a.navigate(&first);
                         }
                     }
@@ -3219,8 +3295,11 @@ impl App {
     }
 
     fn set_art_mode(&mut self, m: ArtMode) {
+        let was_full = self.ui.get_art_mode() == ArtMode::Full;
         self.ui.set_art_mode(m);
-        self.ui.window().set_fullscreen(m == ArtMode::Full);
+        if was_full != (m == ArtMode::Full) {
+            self.fullscreen(m == ArtMode::Full);
+        }
         self.cfg.art_mode = Some(match m {
             ArtMode::Mini => "mini",
             ArtMode::Full => "sidebar",
@@ -3228,6 +3307,180 @@ impl App {
         }
         .into());
         save_config(&self.cfg);
+    }
+
+    /// Full screen. macOS animates it itself. On Windows/Linux (own title bar) the window first
+    /// grows smoothly to fill the screen and then goes full screen, and on the way out it
+    /// shrinks back to where it was, so neither direction jumps.
+    fn fullscreen(&mut self, on: bool) {
+        let win = self.ui.window();
+        if cfg!(target_os = "macos") || !custom_frame() {
+            win.set_fullscreen(on);
+            return;
+        }
+        use slint::winit_030::WinitWindowAccessor;
+        if on {
+            let monitor = win
+                .with_winit_window(|w| w.current_monitor().map(|m| (m.position(), m.size())))
+                .flatten();
+            let Some((mp, ms)) = monitor else {
+                win.set_fullscreen(true);
+                return;
+            };
+            if !win.is_maximized() {
+                self.pre_full = Some((win.position(), win.size()));
+            }
+            let w = self.ui.as_weak();
+            animate_window(
+                &self.ui,
+                Some(slint::PhysicalPosition::new(mp.x, mp.y)),
+                slint::PhysicalSize::new(ms.width, ms.height),
+                300,
+                move || {
+                    if let Some(u) = w.upgrade() {
+                        if u.get_art_mode() == ArtMode::Full {
+                            u.window().set_fullscreen(true);
+                        }
+                    }
+                },
+            );
+        } else {
+            win.set_fullscreen(false);
+            if let Some((p, sz)) = self.pre_full.take() {
+                animate_window(&self.ui, Some(p), sz, 300, || {});
+            }
+        }
+    }
+
+    /// Asks GitHub once whether there's a newer Glovebox (set GLOVEBOX_NO_UPDATE_CHECK to skip).
+    fn check_update(&mut self) {
+        if std::env::var_os("GLOVEBOX_NO_UPDATE_CHECK").is_some() {
+            return;
+        }
+        spawn(update::latest(), |a, r| match r {
+            Ok(Some(rel)) if rel.tag != a.cfg.skip_version => a.offer_update(rel),
+            Ok(_) => {}
+            Err(e) => log_line(&format!("update check: {e}")),
+        });
+    }
+
+    fn offer_update(&mut self, rel: update::Release) {
+        // don't push another dialog aside; try again a little later
+        if !self.ui.get_dialog().is_empty() {
+            slint::Timer::single_shot(Duration::from_secs(8), move || {
+                with(|a| a.offer_update(rel));
+            });
+            return;
+        }
+        log_line(&format!("update: {} is available", rel.tag));
+        self.ui.set_update_version(ss(&rel.version));
+        self.ui.set_update_current(ss(env!("CARGO_PKG_VERSION")));
+        self.ui.set_update_notes(ss(&rel.notes));
+        self.ui.set_update_error(SharedString::new());
+        self.ui.set_update_state(0);
+        self.ui.set_update_notes_open(false);
+        self.update = Some(rel);
+        self.ui.set_dialog("update".into());
+    }
+
+    /// UPDATE: download and install this system's build. RESTART: quit and start the new one.
+    /// After a failure the button opens the release page instead.
+    fn update_press(&mut self) {
+        let Some(rel) = self.update.clone() else { return };
+        match self.ui.get_update_state() {
+            0 => {
+                let kind = update::kind();
+                let url = kind.as_ref().and_then(|k| update::asset_for(&rel, k)).map(str::to_string);
+                let (Some(kind), Some(url)) = (kind, url) else {
+                    self.update_failed("There's no download for this system in that release.".into());
+                    return;
+                };
+                self.ui.set_update_state(1);
+                log_line(&format!("update: installing {} from {url}", rel.tag));
+                let k = kind.clone();
+                spawn(update::install(url, kind), move |a, r| match r {
+                    Ok(()) => {
+                        log_line("update: installed");
+                        *RESTART.lock().unwrap() = Some(k);
+                        a.ui.set_update_state(2);
+                    }
+                    Err(e) => a.update_failed(e),
+                });
+            }
+            2 => {
+                let _ = slint::quit_event_loop();
+            }
+            3 => {
+                let _ = open::that(&rel.page);
+            }
+            _ => {}
+        }
+    }
+
+    fn update_failed(&mut self, e: String) {
+        log_line(&format!("update failed: {e}"));
+        self.ui.set_update_error(ss(&format!("Couldn't install it here ({e}). Press DOWNLOAD to get it from GitHub.")));
+        self.ui.set_update_state(3);
+    }
+
+    /// Compact mode: just the cover above the stereo. The bar's parts move into their compact
+    /// places (compact-t in the UI) while the window shrinks around them, both over 320 ms.
+    fn toggle_compact(&mut self) {
+        let on = !self.ui.get_compact();
+        let win = self.ui.window();
+        // leave full screen or maximized first, then come back
+        if self.ui.get_art_mode() == ArtMode::Full {
+            self.set_art_mode(ArtMode::Sidebar);
+            let wait = if cfg!(target_os = "macos") { 800 } else { 360 };
+            slint::Timer::single_shot(Duration::from_millis(wait), || {
+                with(|a| {
+                    if a.ui.get_art_mode() != ArtMode::Full {
+                        a.toggle_compact();
+                    }
+                });
+            });
+            return;
+        }
+        if on && win.is_maximized() {
+            win.set_maximized(false);
+            self.max_before_compact = true;
+            slint::Timer::single_shot(Duration::from_millis(250), || {
+                with(|a| a.toggle_compact());
+            });
+            return;
+        }
+        let scale = win.scale_factor();
+        let target = if on {
+            self.normal_size = Some(win.size());
+            let n = win.size().to_logical(scale);
+            self.cfg.normal_size = Some((n.width, n.height));
+            compact_size().to_physical(scale)
+        } else {
+            self.normal_size.take().unwrap_or_else(|| {
+                let (w, h) = self.cfg.normal_size.unwrap_or((1300.0, 840.0));
+                slint::LogicalSize::new(w, h).to_physical(scale)
+            })
+        };
+        self.ui.set_small_min(true);
+        self.ui.set_compact(on);
+        self.cfg.compact = on;
+        save_config(&self.cfg);
+        let w = self.ui.as_weak();
+        animate_window(&self.ui, None, target, 320, move || {
+            if on {
+                return;
+            }
+            with(|a| {
+                if !a.ui.get_compact() {
+                    a.ui.set_small_min(false);
+                    if std::mem::take(&mut a.max_before_compact) {
+                        if let Some(u) = w.upgrade() {
+                            u.window().set_maximized(true);
+                        }
+                    }
+                }
+            });
+        });
     }
 
     fn open_dialog(&mut self, kind: &str, id: &str) {
@@ -3358,10 +3611,97 @@ fn avg_color(rgba: &[u8]) -> Color {
 
 // ---------------------------------------------------------------- main
 
+/// Windows and Linux: Glovebox draws its own title bar. GLOVEBOX_SYSTEM_TITLEBAR=1 brings back the system's.
+fn custom_frame() -> bool {
+    !cfg!(target_os = "macos")
+        && std::env::var_os("GLOVEBOX_SYSTEM_TITLEBAR").is_none()
+        && std::env::var_os("GLOVEBOX_TEST_MAC_ROW").is_none()
+}
+
+/// macOS: a transparent title bar with Glovebox's own row under it (the traffic lights and the
+/// menu bar stay the system's). GLOVEBOX_SYSTEM_TITLEBAR=1 turns it off here too.
+/// (GLOVEBOX_TEST_MAC_ROW=1 shows the macOS row on other systems, to check its layout in tests.)
+fn mac_titlebar() -> bool {
+    (cfg!(target_os = "macos") || std::env::var_os("GLOVEBOX_TEST_MAC_ROW").is_some())
+        && std::env::var_os("GLOVEBOX_SYSTEM_TITLEBAR").is_none()
+}
+
+/// The compact window: a square cover with the 86 px stereo below and Glovebox's title bar row
+/// above (30 px; 28 px on macOS, the height of its title bar), which holds the Spotify logo and the
+/// view buttons. With a system title bar, a 30 px attribution bar above the cover holds them instead.
+/// 620 px is about as narrow as the stereo goes with its parts rearranged.
+fn compact_size() -> slint::LogicalSize {
+    let w = 620.0;
+    let top = if custom_frame() {
+        30.0
+    } else if mac_titlebar() {
+        28.0
+    } else {
+        30.0
+    };
+    slint::LogicalSize::new(w, top + w + 86.0)
+}
+
+thread_local! {
+    static WIN_ANIM: slint::Timer = slint::Timer::default();
+}
+
+/// Set once an update is installed: main() starts the new copy after shutting down.
+static RESTART: std::sync::Mutex<Option<update::Kind>> = std::sync::Mutex::new(None);
+
+/// Moves and resizes the window smoothly (physical pixels), then calls `done`. Starting a new one
+/// replaces the running one (its `done` is dropped). `pos` None leaves the position alone (Wayland
+/// can't move windows anyway).
+fn animate_window(ui: &AppWindow, pos: Option<slint::PhysicalPosition>, size: slint::PhysicalSize, ms: u64, done: impl FnOnce() + 'static) {
+    let w = ui.as_weak();
+    let (from_s, from_p) = (ui.window().size(), ui.window().position());
+    let start = Instant::now();
+    let done: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(Some(Box::new(done)));
+    WIN_ANIM.with(|t| {
+        t.start(slint::TimerMode::Repeated, Duration::from_millis(15), move || {
+            let Some(u) = w.upgrade() else { return };
+            let p = (start.elapsed().as_secs_f32() * 1000.0 / ms as f32).min(1.0);
+            // ease in-out (cubic), like the UI's own animations
+            let e = if p < 0.5 { 4.0 * p * p * p } else { 1.0 - (-2.0 * p + 2.0).powi(3) / 2.0 };
+            let lerp = |a: f32, b: f32| a + (b - a) * e;
+            u.window().set_size(slint::PhysicalSize::new(
+                lerp(from_s.width as f32, size.width as f32).round() as u32,
+                lerp(from_s.height as f32, size.height as f32).round() as u32,
+            ));
+            if let Some(to) = pos {
+                u.window().set_position(slint::PhysicalPosition::new(
+                    lerp(from_p.x as f32, to.x as f32).round() as i32,
+                    lerp(from_p.y as f32, to.y as f32).round() as i32,
+                ));
+            }
+            if p >= 1.0 {
+                WIN_ANIM.with(|t| t.stop());
+                if let Some(f) = done.borrow_mut().take() {
+                    f();
+                }
+            }
+        });
+    });
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    // macOS: let Glovebox's top row (view buttons, and the Spotify logo in compact mode) share the
+    // title bar with the traffic lights
+    #[cfg(target_os = "macos")]
+    if mac_titlebar() {
+        use slint::winit_030::winit::platform::macos::WindowAttributesExtMacOS;
+        slint::BackendSelector::new()
+            .backend_name("winit".into())
+            .with_winit_window_attributes_hook(|a| {
+                a.with_titlebar_transparent(true).with_title_hidden(true).with_fullsize_content_view(true)
+            })
+            .select()?;
+    }
     let _ = rt();
     let ui = AppWindow::new()?;
+    // Linux: lets the dock/taskbar match the window to glovebox.desktop (and its icon); must be set before the window shows
+    let _ = slint::set_xdg_app_id("glovebox");
     let cfg = load_config();
     let model = Rc::new(VecModel::<Track>::default());
     ui.set_tracks(ModelRc::from(model.clone()));
@@ -3373,6 +3713,10 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let app = App {
         ui: ui.clone_strong(),
+        normal_size: None,
+        max_before_compact: false,
+        pre_full: None,
+        update: None,
         model,
         mode: Mode::Login,
         cfg: cfg.clone(),
@@ -3463,7 +3807,10 @@ fn main() -> Result<(), slint::PlatformError> {
         with(|a| a.logout());
     });
     ui.on_select_view(|id| {
-        with(|a| a.navigate(&id));
+        with(|a| {
+            a.clear_selection();
+            a.navigate(&id);
+        });
     });
     ui.on_go_back(|| {
         with(|a| a.go_back());
@@ -3471,10 +3818,43 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_go_forward(|| {
         with(|a| a.go_forward());
     });
+    // Windows and Linux: Glovebox draws its own title bar (the menus share a row with the window buttons).
+    // GLOVEBOX_SYSTEM_TITLEBAR=1 brings back the system's title bar and menu row.
+    ui.set_custom_frame(custom_frame());
+    ui.set_mac_titlebar(mac_titlebar());
+    ui.on_toggle_compact(|| {
+        with(|a| a.toggle_compact());
+    });
+    ui.on_update_press(|| {
+        with(|a| a.update_press());
+    });
+    ui.on_update_skip(|| {
+        with(|a| {
+            if let Some(rel) = &a.update {
+                a.cfg.skip_version = rel.tag.clone();
+                save_config(&a.cfg);
+            }
+            a.ui.set_dialog(SharedString::new());
+        });
+    });
+    ui.on_update_sound(|down| if down { fx::press() } else { fx::release() });
+    // leftovers from the last update, then a look for a new one once the window is up
+    update::clean_up();
+    slint::Timer::single_shot(Duration::from_secs(4), || {
+        with(|a| a.check_update());
+    });
     // the mouse's side buttons (back/forward) anywhere in the window, on every system
     {
         use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
-        ui.window().on_winit_window_event(|_, ev| {
+        ui.window().on_winit_window_event(move |_win, ev| {
+            #[cfg(target_os = "windows")]
+            if let winit::event::WindowEvent::Resized(_) = ev {
+                _win.with_winit_window(|w| {
+                    use winit::platform::windows::WindowExtWindows;
+                    // a frameless window still gets the system's drop shadow
+                    w.set_undecorated_shadow(true);
+                });
+            }
             if let winit::event::WindowEvent::MouseInput { state: winit::event::ElementState::Pressed, button, .. } = ev {
                 match button {
                     winit::event::MouseButton::Back => {
@@ -3567,6 +3947,9 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     ui.on_row_select(|i, c, s| {
         with(|a| a.select(i as usize, c, s));
+    });
+    ui.on_clear_selection(|| {
+        with(|a| a.clear_selection());
     });
     ui.on_row_play(|i| {
         with(|a| a.play_view_from(i as usize));
@@ -3850,7 +4233,15 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    ui.window().set_size(slint::LogicalSize::new(1300.0, 840.0));
+    // start as you left it: compact, or the normal window
+    let compact = with(|a| a.cfg.compact).unwrap_or(false);
+    if compact {
+        ui.set_compact(true);
+        ui.set_small_min(true);
+        ui.window().set_size(compact_size());
+    } else {
+        ui.window().set_size(slint::LogicalSize::new(1300.0, 840.0));
+    }
     let r = ui.run();
     with(|a| {
         save_config(&a.cfg);
@@ -3858,6 +4249,10 @@ fn main() -> Result<(), slint::PlatformError> {
             h.stop();
         }
     });
+    // an update was installed and RESTART pressed: start the new copy
+    if let Some(k) = RESTART.lock().unwrap().take() {
+        update::relaunch(&k);
+    }
     r
 }
 

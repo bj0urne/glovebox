@@ -1780,7 +1780,7 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "glovebox"
-version = "0.6.1"
+version = "0.6.8"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1806,6 +1806,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "url",
+ "windows-sys 0.61.2",
  "winresource",
  "zip",
 ]

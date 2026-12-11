@@ -10,7 +10,7 @@ Download the latest build for your system from the [Releases](../../releases) pa
 
 - **macOS (Apple Silicon):** `Glovebox-macos-arm64.zip`. Unzip it and move Glovebox to Applications. The app isn't notarised by Apple, so the first time macOS blocks it: open **System Settings → Privacy & Security** and click **Open Anyway** (on macOS 14 and older, right-click it and choose **Open**). Or run `xattr -dr com.apple.quarantine /Applications/Glovebox.app`.
 - **Windows:** `Glovebox-windows-x86_64.exe`. Windows SmartScreen may warn the first time: click **More info → Run anyway**.
-- **Linux:** `glovebox_*.deb` for Debian/Ubuntu (`sudo apt install ./glovebox_*.deb`, remove with `sudo apt remove glovebox`), or the `.tar.gz` for any distribution: unpack it and run `./install.sh` (installs for your user, no root needed). `./uninstall.sh` removes it again together with everything Glovebox has stored (settings, login, Soloist, logs, caches); `./uninstall.sh --keep-settings` keeps your settings, login and Soloist. For the .deb: `sudo apt remove glovebox`, then delete `~/.config/glovebox`, `~/.local/share/glovebox` and `~/.cache/glovebox` if you want those gone too.
+- **Linux:** `glovebox_*.deb` for Debian/Ubuntu (`sudo apt install ./glovebox_*.deb`, remove with `sudo apt remove glovebox`), or the `.tar.gz` for any distribution: unpack it and run `./install.sh` (installs for your user, no root needed). `./uninstall.sh` removes it again together with everything Glovebox has stored (settings, login, Soloist, logs, caches); `./uninstall.sh --keep-settings` keeps your settings, login and Soloist. For the .deb: `sudo apt remove glovebox`, then delete `~/.config/glovebox`, `~/.local/share/glovebox` and `~/.cache/glovebox` if you want those gone too. On Windows and Linux, Glovebox draws its own title bar with the menus in it; start it with `GLOVEBOX_SYSTEM_TITLEBAR=1` to use your system's title bar instead (useful on tiling window managers).
 
 Or build it yourself: install [Rust](https://rustup.rs), then `cargo build --release`. On a Mac, `./build-macos.sh` builds Glovebox.app and puts it in `~/Applications`.
 
@@ -54,14 +54,20 @@ If you're upgrading from the first version, Glovebox asks you to log in once mor
 
 Spotify only lets apps list the songs of playlists you own (or collaborate on). Other people's playlists, including ones you follow, show their details and a **Play** button that plays the whole playlist on Soloist or the device you've chosen. Next and previous then skip within that playlist.
 
-**Spotify attribution**: as Spotify's design guidelines require, Spotify's logo and an **OPEN SPOTIFY** link sit next to its content: in a thin bar above the cover in the sidebar, at the top left in full screen, and in the header of every playlist, album and artist. Right-click a song for **Open Spotify** too. Links open the Spotify app, or the web player if it isn't installed. Artwork is never cropped or covered: the cover's buttons live in that bar. The logo file itself goes in `ui/brand/` (see the README there).
+**Spotify attribution**: as Spotify's design guidelines require, Spotify's logo sits next to its content, with an **OPEN SPOTIFY** link: in a thin bar above the cover in the sidebar (where the logo itself is the link), at the top left in full screen, and in the header of every playlist, album and artist. Right-click a song for **Open Spotify** too. Links open the Spotify app, or the web player if it isn't installed. Artwork is never cropped or covered: the cover's buttons live in that bar. The logo file itself goes in `ui/brand/` (see the README there).
 
 **OS media controls**: Glovebox reports what's playing to the system: Now Playing and Control Center on macOS, the media controls of GNOME, KDE and other Linux desktops (MPRIS), and the Windows media overlay. Media keys and those controls can play, pause, skip and seek.
 
-**The cover** has three places, switched from the **View** menu or the buttons on the cover itself:
-- **In the sidebar**: a large cover at the bottom of the sidebar, sitting directly above the play buttons. Hover it for the *move to bar* and *full screen* buttons; double-click it for full screen.
+**The cover** has three places, switched from the **View** menu or the view buttons at the right end of the title bar (*move to bar* / *back to sidebar*, *full screen* and *compact*):
+- **In the sidebar**: a large cover at the bottom of the sidebar, sitting directly above the play buttons, under a thin bar with Spotify's logo. Double-click it for full screen.
 - **In the player bar**: a small cover next to the play buttons, which frees the sidebar. Click it for full screen.
 - **Full screen**: a large cover with the stereo unit underneath, and a row of the songs before and after it on either side, as many as fit; click one to jump to it. **Esc** or **F11** leaves.
+
+**Updates**: a few seconds after it starts, Glovebox asks GitHub once whether there's a newer release. If there is, a popup offers it: **What's new** shows the release notes, **Skip this version** stops it asking until the next one, and the big glowing **UPDATE** button downloads the right file for your system and installs it over this copy (for the .deb, your system asks for your password). Then press **RESTART**. If it can't install it where it is, the button turns into **DOWNLOAD** and opens the release page instead. Set `GLOVEBOX_NO_UPDATE_CHECK=1` to turn the check off.
+
+**Compact mode** shrinks Glovebox to a small player: just the cover, square, with the stereo under it. The stereo's parts rearrange to fit (previous and next stacked beside play, the four keys in a 2x2 block next to the volume knob) and the display gets the room that's left. Turn it on and off with the **compact** button in the title bar, or **View → Compact Mode**. In compact mode Spotify's logo moves up into the title bar too, right above the cover. Glovebox remembers it, and the window size to go back to.
+
+Moving between the normal window, compact mode and full screen is animated: the window grows and shrinks smoothly while the parts move into place. (On macOS, full screen uses the system's own animation. On Linux with Wayland, the system decides where the window sits, so it only changes size.)
 
 **Playlists**
 - Drag songs onto a playlist in the sidebar to add them, or onto **Liked Songs** to star them.

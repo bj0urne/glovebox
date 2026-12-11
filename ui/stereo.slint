@@ -371,73 +371,104 @@ export component Vfd inherits Rectangle {
 }
 
 // Previous / play-pause / next, in brushed metal.
-export component Transport inherits HorizontalLayout {
+export component Transport inherits Rectangle {
     in property <bool> playing;
+    // 0: prev · play · next in a row.  1 (compact mode): prev above next, play beside them.
+    in property <float> compact;
     callback prev();
     callback play();
     callback next();
-    spacing: 9px;
-    VerticalLayout { alignment: center; MetalBtn { width: 38px; icon: @image-url("icons/prev.svg"); clicked => { root.prev(); } } }
-    VerticalLayout { alignment: center; MetalBtn { width: 52px; icon-size: 19px; icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg"); clicked => { root.play(); } } }
-    VerticalLayout { alignment: center; MetalBtn { width: 38px; icon: @image-url("icons/next.svg"); clicked => { root.next(); } } }
+    property <float> t: root.compact;
+    property <length> small: 38px - 4px * root.t;
+    width: 146px * (1 - root.t) + (34px + 8px + 52px) * root.t;
+    min-height: 52px; preferred-height: 52px;
+    MetalBtn {
+        width: root.small; icon: @image-url("icons/prev.svg");
+        x: 0px;
+        y: ((root.height - self.width) / 2) * (1 - root.t) + (root.height / 2 - self.width - 2px) * root.t;
+        clicked => { root.prev(); }
+    }
+    MetalBtn {
+        width: root.small; icon: @image-url("icons/next.svg");
+        x: 108px * (1 - root.t);
+        y: ((root.height - self.width) / 2) * (1 - root.t) + (root.height / 2 + 2px) * root.t;
+        clicked => { root.next(); }
+    }
+    MetalBtn {
+        width: 52px; icon-size: 19px; icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg");
+        x: 47px * (1 - root.t) + 42px * root.t;
+        y: (root.height - self.height) / 2;
+        clicked => { root.play(); }
+    }
 }
 
 // LIKE / SHUFFLE / REPEAT / SOURCE keys and the volume knob, each in a 60px column
 // so they're evenly spaced, with their labels on one baseline.
-export component KeyBank inherits HorizontalLayout {
+// compact 1: the keys move into a 2x2 block beside the knob, and the labels fade away.
+export component KeyBank inherits Rectangle {
     in property <bool> starred;
     in property <bool> has-track;
     in property <bool> shuffle;
     in property <bool> repeat;
     in property <bool> remote;            // playing on another device: SOURCE stays latched
     in property <float> volume;
+    in property <length> pad-right;
+    in property <float> compact;
     callback like();
     callback toggle-shuffle();
     callback toggle-repeat();
     callback source();
     callback volume-changed(float);
-    spacing: 0px;
-    for k in [
+    property <float> t: root.compact;
+    lbl := Silk { visible: false; text: "LIKE"; }
+    // the row layout: a 34px key slot, 6px, then the label; centred as one column
+    property <length> col-h: 34px + 6px + lbl.preferred-height;
+    property <length> y0: (root.height - root.col-h) / 2;
+    width: (300px + root.pad-right) * (1 - root.t) + 158px * root.t;
+    preferred-height: root.col-h; min-height: root.col-h;
+    for k[i] in [
         { id: "like", label: "LIKE" },
         { id: "shuffle", label: "SHUFFLE" },
         { id: "repeat", label: "REPEAT" },
         { id: "source", label: "SOURCE" },
-    ]: VerticalLayout {
-        alignment: center; spacing: 6px;
-        width: 60px;
-        Rectangle {
-            width: 60px; height: 34px;
-            MetalKey {
-                x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-                icon: k.id == "like" ? @image-url("icons/star.svg") : k.id == "shuffle" ? @image-url("icons/shuffle.svg") : k.id == "repeat" ? @image-url("icons/repeat.svg") : @image-url("icons/devices.svg");
-                icon-size: k.id == "source" ? 14px : 13px;
-                has-led: k.id != "source";
-                led-color: k.id == "like" ? #ffc531 : Hifi.led;
-                lit: k.id == "like" ? root.starred : k.id == "shuffle" ? root.shuffle : k.id == "repeat" ? root.repeat : false;
-                latched: k.id == "source" && root.remote;
-                enabled: k.id != "like" || root.has-track;
-                clicked => {
-                    if k.id == "like" { root.like(); }
-                    else if k.id == "shuffle" { root.toggle-shuffle(); }
-                    else if k.id == "repeat" { root.toggle-repeat(); }
-                    else { root.source(); }
-                }
+    ]: Rectangle {
+        x: 0; y: 0; width: root.width; height: root.height;
+        MetalKey {
+            // row: centred in its 60px column; compact: 2x2 (like shuffle / repeat source)
+            x: (i * 60px + 11px) * (1 - root.t) + (6px + Math.mod(i, 2) * 44px) * root.t;
+            y: (root.y0 + 4px) * (1 - root.t) + (i < 2 ? root.height / 2 - 29px : root.height / 2 + 3px) * root.t;
+            icon: k.id == "like" ? @image-url("icons/star.svg") : k.id == "shuffle" ? @image-url("icons/shuffle.svg") : k.id == "repeat" ? @image-url("icons/repeat.svg") : @image-url("icons/devices.svg");
+            icon-size: k.id == "source" ? 14px : 13px;
+            has-led: k.id != "source";
+            led-color: k.id == "like" ? #ffc531 : Hifi.led;
+            lit: k.id == "like" ? root.starred : k.id == "shuffle" ? root.shuffle : k.id == "repeat" ? root.repeat : false;
+            latched: k.id == "source" && root.remote;
+            enabled: k.id != "like" || root.has-track;
+            clicked => {
+                if k.id == "like" { root.like(); }
+                else if k.id == "shuffle" { root.toggle-shuffle(); }
+                else if k.id == "repeat" { root.toggle-repeat(); }
+                else { root.source(); }
             }
         }
-        Silk { text: k.label; }
+        Silk {
+            x: i * 60px; y: root.y0 + 40px; width: 60px;
+            text: k.label;
+            opacity: 1 - root.t;
+            visible: self.opacity > 0.01;
+        }
     }
-    VerticalLayout {
-        alignment: center; spacing: 6px;
-        width: 60px;
-        Rectangle {
-            width: 60px; height: 34px;
-            Knob {
-                y: (parent.height - self.height) / 2;
-                value: root.volume;
-                changed(v) => { root.volume-changed(v); }
-            }
-        }
-        Silk { text: "VOLUME"; }
+    Knob {
+        x: 241px * (1 - root.t) + 92px * root.t;
+        y: (root.y0 + (34px - self.height) / 2) * (1 - root.t) + ((root.height - self.height) / 2) * root.t;
+        value: root.volume;
+        changed(v) => { root.volume-changed(v); }
+    }
+    Silk {
+        x: 240px; y: root.y0 + 40px; width: 60px;
+        text: "VOLUME";
+        opacity: 1 - root.t;
+        visible: self.opacity > 0.01;
     }
 }
 
