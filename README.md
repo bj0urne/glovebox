@@ -41,6 +41,7 @@ Install [Rust](https://rustup.rs), then run `cargo build --release`. On a Mac, `
 ## More
 
 The [guide](docs/GUIDE.md) covers playback options, every feature, Spotify's limits and how the code fits together.
+Disclaimer; This software was coded using Claude, I personally directed the design, animation, and feature set for Claude to build.
 
 ## Licence
 
