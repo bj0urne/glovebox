@@ -11,6 +11,11 @@ A desktop Spotify player in the classic 2012 style, with a playback bar that sim
 - **A real play queue:** Play Next and Add to Queue, and your queue carries over when you start another playlist.
 - **Search:** Songs, artists, albums and playlists, with endless scrolling.
 - **Native and light:** Rust and Slint, no Electron. Works with your system's media keys and Now Playing on macOS, Linux and Windows.
+- **Compact mode:** Just the cover and the stereo, in a small window of its own.
+- **Connect Only mode:** Use Glovebox as a Spotify Connect speaker. Pick music in the Spotify app on your phone or computer and Glovebox plays it, no developer app needed.
+- **Updates itself:** When a new version is out, one press installs it.
+
+<p align="center"><img src="docs/compact.png" alt="Glovebox in compact mode" width="366"></p>
 
 ![Glovebox in full screen](docs/fullscreen.png)
 
@@ -31,6 +36,8 @@ You need **Spotify Premium**. Spotify only lets personal apps serve up to 5 user
 1. Create an app at [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) with **Web API** ticked, and add the redirect URI `http://127.0.0.1:8989/login`.
 2. Open Glovebox, paste the app's **Client ID** and log in.
 3. The first time you press Play, Glovebox walks you through getting a [Soloist key](https://developer.spotify.com/dashboard/soloist) so the music plays right in the app.
+
+Only want Glovebox as a speaker for the Spotify app? Click **Connect Only** on the login screen instead: it needs just a Soloist key.
 
 Just want to look around? Click **Try Demo Mode** on the login screen.
 
