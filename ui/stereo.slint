@@ -125,6 +125,8 @@ export component MetalKey inherits Rectangle {
     in property <bool> has-led;
     in property <bool> lit;
     in property <bool> latched;
+    // the LED breathes on and off (0.5 s each way), e.g. SOURCE while another device plays
+    in property <bool> pulse;
     in property <color> led-color: Hifi.led;
     in property <bool> enabled: true;
     callback clicked;
@@ -165,6 +167,14 @@ export component MetalKey inherits Rectangle {
             border-width: 1px; border-color: root.lit ? root.led-color.brighter(0.6) : #00000080;
             drop-shadow-color: root.lit ? root.led-color.with-alpha(0.85) : root.led-color.with-alpha(0); drop-shadow-blur: 5px;
             animate background, border-color, drop-shadow-color { duration: 220ms; }
+        }
+        if root.has-led && root.pulse: Rectangle {
+            x: parent.width - 9px; y: (parent.height - 4px) / 2;
+            width: 4px; height: 4px; border-radius: 2px;
+            opacity: 0.5 - 0.5 * Math.cos(animation-tick() / 1000ms * 360deg);
+            background: root.led-color;
+            border-width: 1px; border-color: root.led-color.brighter(0.6);
+            drop-shadow-color: root.led-color.with-alpha(0.85); drop-shadow-blur: 5px;
         }
     }
     ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
@@ -269,6 +279,13 @@ export component Vfd inherits Rectangle {
     in property <int> track-no;
     in property <bool> shuffle;
     in property <bool> repeat;
+    // playing on another device: radio waves before the time, 1 → 2 → 3 bars every 0.5 s while playing
+    in property <bool> streaming;
+    property <int> wave: root.playing ? Math.mod(Math.floor(animation-tick() / 500ms), 3) + 1 : 0;
+    // widths of the right-hand block: the clock row (+ waves) and the TR SHUF RPT row
+    property <length> top-w: tghost.preferred-width + (root.streaming ? 24px : 0px);
+    property <length> bot-w: labels.preferred-width;
+    property <length> col-w: max(root.top-w, root.bot-w);
     pure callback fmt-time(int) -> string;
     pure callback ghost(string) -> string;
     callback seek(float);
@@ -294,8 +311,10 @@ export component Vfd inherits Rectangle {
             VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 0px;
+                // the song line runs right up to the waves / clock; the lines below up to TR SHUF RPT
                 HorizontalLayout {
                     spacing: 7px;
+                    padding-right: root.top-w + 12px;
                     Rectangle {
                         width: 11px;
                         Image {
@@ -315,6 +334,7 @@ export component Vfd inherits Rectangle {
                 }
                 HorizontalLayout {
                     spacing: 12px;    // flush left, in line with the progress bar
+                    padding-right: root.bot-w + 12px;
                     sub-mq := Marquee {
                         text: root.sub; font-family: Hifi.dots; font-size: 15px; text-color: Hifi.lit-soft;
                         // left part: the artist; right part: the album (following the scroll)
@@ -339,22 +359,39 @@ export component Vfd inherits Rectangle {
                     }
                 }
                 Rectangle { height: 2px; }
-                SegBar {
-                    value: root.duration-ms > 0 ? root.position-ms / root.duration-ms : 0;
-                    changed(v) => { root.seek(v); }
+                HorizontalLayout {
+                    padding-right: root.bot-w + 12px;
+                    SegBar {
+                        value: root.duration-ms > 0 ? root.position-ms / root.duration-ms : 0;
+                        changed(v) => { root.seek(v); }
+                    }
                 }
             }
-            VerticalLayout {
-                width: 104px;
+        }
+        // the clock (with the waves before it) and TR SHUF RPT, right-aligned and only as wide as
+        // they need: the song, artist and album lines use the rest
+        Rectangle {
+            x: parent.width - 10px - root.col-w; width: root.col-w;
+            y: (parent.height - tcol.preferred-height) / 2; height: tcol.preferred-height;
+            tcol := VerticalLayout {
                 spacing: 4px;
-                alignment: center;
                 // 7-segment time with unlit segments behind it
                 Rectangle {
                     height: 29px;
-                    Text { x: parent.width - self.width; y: 0px; text: root.ghost(root.fmt-time(root.position-ms)); font-family: Hifi.seg; font-size: 23px; color: Hifi.ghost; }
+                    if root.streaming: Rectangle {
+                        x: max(0px, parent.width - tghost.width - 24px); y: 3px; width: 18px; height: 18px;
+                        for layer[i] in [
+                            @image-url("icons/wave-dot.svg"), @image-url("icons/wave-arc1.svg"),
+                            @image-url("icons/wave-arc2.svg"), @image-url("icons/wave-arc3.svg"),
+                        ]: Image {
+                            source: layer; width: 18px; height: 18px;
+                            colorize: i <= root.wave && root.wave > 0 ? Hifi.lit : Hifi.ghost;
+                        }
+                    }
+                    tghost := Text { x: parent.width - self.width; y: 0px; text: root.ghost(root.fmt-time(root.position-ms)); font-family: Hifi.seg; font-size: 23px; color: Hifi.ghost; }
                     Text { x: parent.width - self.width; y: 0px; text: root.fmt-time(root.position-ms); font-family: Hifi.seg; font-size: 23px; color: root.has-track ? Hifi.lit : Hifi.ghost; }
                 }
-                HorizontalLayout {
+                labels := HorizontalLayout {
                     alignment: end; spacing: 6px;
                     Text { text: "TR" + (root.track-no < 10 ? " 0" : " ") + root.track-no; font-family: Hifi.dots; font-size: 11px; color: root.has-track ? Hifi.lit-soft : Hifi.ghost; }
                     Text { text: "SHUF"; font-family: Hifi.dots; font-size: 11px; color: root.shuffle ? Hifi.lit : Hifi.ghost; }
@@ -402,6 +439,34 @@ export component Transport inherits Rectangle {
     }
 }
 
+// A blanking plate over a key's slot, held by two slotted screws: the key isn't fitted.
+component PlateScrew inherits Rectangle {
+    in property <angle> turn;
+    width: 6px; height: 6px; border-radius: 3px;
+    background: @linear-gradient(135deg, #b8b8b8 0%, #5a5a5a 100%);
+    border-width: 0.5px; border-color: #0a0a0a;
+    drop-shadow-color: #00000080; drop-shadow-blur: 1px; drop-shadow-offset-y: 0.5px;
+    Rectangle { width: 5px; height: 1px; background: #1a1a1a; transform-rotation: root.turn; }
+}
+
+component BlankPlate inherits Rectangle {
+    width: 44px; height: 28px;
+    border-radius: 2px;
+    background: #0c0c0c;
+    drop-shadow-color: #000000b0; drop-shadow-blur: 3px; drop-shadow-offset-y: 1px;
+    Rectangle {
+        x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px;
+        border-radius: 1.5px; clip: true;
+        Image { source: @image-url("tex/brushed_light.png"); width: 100%; height: 100%; image-fit: fill; }
+        // darker, blued steel: clearly not one of the keys
+        Rectangle { background: @linear-gradient(180deg, #1b2026c8 0%, #0b0d10e0 100%); }
+        Rectangle { y: 0; height: 1px; background: #ffffff38; }
+        Rectangle { y: parent.height - 1px; height: 1px; background: #00000080; }
+    }
+    PlateScrew { x: 4px; y: (parent.height - 6px) / 2; turn: 35deg; }
+    PlateScrew { x: parent.width - 10px; y: (parent.height - 6px) / 2; turn: -20deg; }
+}
+
 // LIKE / SHUFFLE / REPEAT / SOURCE keys and the volume knob, each in a 60px column
 // so they're evenly spaced, with their labels on one baseline.
 // compact 1: the keys move into a 2x2 block beside the knob, and the labels fade away.
@@ -414,6 +479,7 @@ export component KeyBank inherits Rectangle {
     in property <float> volume;
     in property <length> pad-right;
     in property <float> compact;
+    in property <bool> connect;           // Connect mode: LIKE and REPEAT need the Web API; SOURCE is plated over (it only receives)
     callback like();
     callback toggle-shuffle();
     callback toggle-repeat();
@@ -433,17 +499,19 @@ export component KeyBank inherits Rectangle {
         { id: "source", label: "SOURCE" },
     ]: Rectangle {
         x: 0; y: 0; width: root.width; height: root.height;
+        property <bool> plated: root.connect && k.id == "source";
         MetalKey {
             // row: centred in its 60px column; compact: 2x2 (like shuffle / repeat source)
+            visible: !plated;
             x: (i * 60px + 11px) * (1 - root.t) + (6px + Math.mod(i, 2) * 44px) * root.t;
             y: (root.y0 + 4px) * (1 - root.t) + (i < 2 ? root.height / 2 - 29px : root.height / 2 + 3px) * root.t;
             icon: k.id == "like" ? @image-url("icons/star.svg") : k.id == "shuffle" ? @image-url("icons/shuffle.svg") : k.id == "repeat" ? @image-url("icons/repeat.svg") : @image-url("icons/devices.svg");
             icon-size: k.id == "source" ? 14px : 13px;
-            has-led: k.id != "source";
-            led-color: k.id == "like" ? #ffc531 : Hifi.led;
+            has-led: true;
+            led-color: k.id == "like" ? #ffc531 : k.id == "source" ? #9fd400 : Hifi.led;   // SOURCE: green, like the other "on" lights
             lit: k.id == "like" ? root.starred : k.id == "shuffle" ? root.shuffle : k.id == "repeat" ? root.repeat : false;
-            latched: k.id == "source" && root.remote;
-            enabled: k.id != "like" || root.has-track;
+            pulse: k.id == "source" && root.remote;
+            enabled: (k.id != "like" || root.has-track) && !(root.connect && k.id != "shuffle");
             clicked => {
                 if k.id == "like" { root.like(); }
                 else if k.id == "shuffle" { root.toggle-shuffle(); }
@@ -451,11 +519,16 @@ export component KeyBank inherits Rectangle {
                 else { root.source(); }
             }
         }
+        // Connect mode only receives: SOURCE's slot is covered by a blank plate, screwed on
+        if plated: BlankPlate {
+            x: (i * 60px + 11px) * (1 - root.t) + (6px + Math.mod(i, 2) * 44px) * root.t - 3px;
+            y: (root.y0 + 4px) * (1 - root.t) + (i < 2 ? root.height / 2 - 29px : root.height / 2 + 3px) * root.t - 1px;
+        }
         Silk {
             x: i * 60px; y: root.y0 + 40px; width: 60px;
+            visible: !plated && self.opacity > 0.01;
             text: k.label;
             opacity: 1 - root.t;
-            visible: self.opacity > 0.01;
         }
     }
     Knob {

@@ -956,7 +956,4 @@ impl Api {
         Ok(())
     }
 
-    pub async fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>> {
-        Ok(self.http.get(url).send().await?.error_for_status()?.bytes().await?.to_vec())
-    }
 }

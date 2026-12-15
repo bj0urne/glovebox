@@ -58,6 +58,12 @@ struct Config {
     /// A release the user chose to skip ("v0.7.0"); not offered again.
     #[serde(default)]
     skip_version: String,
+    /// Connect mode (only a Spotify Connect speaker, no Web API), set up and remembered.
+    #[serde(default)]
+    connect_mode: bool,
+    /// Connect mode's cover size (the window scales with it), if made bigger than the default.
+    #[serde(default)]
+    connect_side: Option<f32>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -145,6 +151,9 @@ struct App {
     pre_full: Option<(slint::PhysicalPosition, slint::PhysicalSize)>,
     /// A newer release offered in the update popup.
     update: Option<update::Release>,
+    /// Connect mode: Glovebox plays what the Spotify app sends it (through Soloist) and uses no
+    /// Web API at all: no login, no playlists, always compact.
+    connect: bool,
     model: Rc<VecModel<Track>>,
     mode: Mode,
     cfg: Config,
@@ -671,7 +680,7 @@ impl App {
     /// Keep the config's "last played" up to date: right away when the song or its
     /// source changes, and every ~10 s for the position while playing.
     fn remember_last(&mut self) {
-        if self.mode != Mode::Live || self.restore.is_some() {
+        if self.mode != Mode::Live || self.restore.is_some() || self.connect {
             return;
         }
         let Some(t) = self.current().cloned() else { return };
@@ -904,11 +913,10 @@ impl App {
             return Some(img);
         }
         if self.pending.insert(url.to_string()) {
-            let Some(api) = self.api.clone() else { return None };
             let u = url.to_string();
             spawn(
                 async move {
-                    let bytes = api.fetch_bytes(&u).await.ok()?;
+                    let bytes = image_client().get(&u).send().await.ok()?.error_for_status().ok()?.bytes().await.ok()?;
                     let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
                     let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(img.as_raw(), img.width(), img.height());
                     let tint = avg_color(img.as_raw());
@@ -1894,6 +1902,12 @@ impl App {
     }
 
     fn next(&mut self, auto: bool) {
+        if self.connect {
+            if !auto {
+                self.device_skip(true);
+            }
+            return;
+        }
         if self.ext_ctx.is_some() {
             if !auto {
                 self.device_skip(true);
@@ -1924,6 +1938,10 @@ impl App {
     }
 
     fn prev(&mut self) {
+        if self.connect {
+            self.device_skip(false);
+            return;
+        }
         if self.ext_ctx.is_some() {
             self.device_skip(false);
             return;
@@ -1962,6 +1980,15 @@ impl App {
     }
 
     fn toggle_play(&mut self) {
+        if self.connect {
+            // Connect mode: play/pause whatever the Spotify app put on Soloist
+            if let (Some(h), true) = (&self.solo, self.solo_ready) {
+                let playing = !self.ui.get_playing();
+                h.cmd(if playing { "play" } else { "pause" }, serde_json::json!({}));
+                self.ui.set_playing(playing);
+            }
+            return;
+        }
         if self.current().is_none() {
             let start = self.sel.iter().next().copied().unwrap_or(0);
             self.play_view_from(start);
@@ -2096,7 +2123,28 @@ impl App {
         let pos = self.ui.get_position_ms().max(0) as u32;
         self.ui.set_dialog(SharedString::new());
         self.ui.set_devices_note(SharedString::new());
+        // Something is playing on a Spotify device: hand that playback over with Spotify's own
+        // transfer, the way Spotify's device picker does, so it carries on where it is. (Starting
+        // the song again on the new device with a start position made some devices, e.g. the
+        // desktop app, begin from the start.)
+        let moving = was_playing
+            && self.current().is_some()
+            && match self.output {
+                Output::Soloist => self.solo_active && self.solo_dev.is_some(),
+                Output::Remote { .. } => true,
+            };
         if id == "soloist" {
+            if moving && self.solo_ready {
+                if let (Some(dev), Some(api)) = (self.solo_dev.clone(), self.api.clone()) {
+                    self.output = Output::Soloist;
+                    self.cfg.output_kind = "soloist".into();
+                    save_config(&self.cfg);
+                    self.device_rows();
+                    self.solo_active = true;
+                    self.transfer_playing(api, dev, pos, "this computer (Spotify Soloist)".into());
+                    return;
+                }
+            }
             self.leave_output();
             self.output = Output::Soloist;
             self.cfg.output_kind = "soloist".into();
@@ -2115,6 +2163,18 @@ impl App {
             return;
         }
         let Some(d) = self.devices.iter().find(|d| d.id == id).cloned() else { return };
+        if moving {
+            if let Some(api) = self.api.clone() {
+                self.output = Output::Remote { id: d.id.clone(), name: d.name.clone() };
+                self.cfg.output_id = d.id.clone();
+                self.cfg.output_name = d.name.clone();
+                self.cfg.output_kind = "remote".into();
+                save_config(&self.cfg);
+                self.device_rows();
+                self.transfer_playing(api, d.id.clone(), pos, d.name.clone());
+                return;
+            }
+        }
         self.leave_output();
         self.output = Output::Remote { id: d.id.clone(), name: d.name.clone() };
         self.cfg.output_id = d.id.clone();
@@ -2130,6 +2190,20 @@ impl App {
             let id = d.id.clone();
             spawn(async move { api.transfer(&id, false).await }, |_, _| {});
         }
+    }
+
+    /// Moves the playing session to `dev` (it keeps its position and the songs after it); if
+    /// Spotify refuses, starts the song there from `pos` instead.
+    fn transfer_playing(&mut self, api: Arc<Api>, dev: String, pos: u32, name: String) {
+        self.quiet_until = Instant::now() + Duration::from_millis(2500);
+        self.ui.set_playing(true);
+        self.status(format!("Playing on {name}"));
+        spawn(async move { api.transfer(&dev, true).await }, move |a, r| {
+            if let Err(e) = r {
+                log_line(&format!("transfer to {name} failed ({e}); starting the song there instead"));
+                a.remote_play(pos);
+            }
+        });
     }
 
     /// Pause whatever the current output is playing, before switching.
@@ -2263,6 +2337,13 @@ impl App {
                         }
                     }
                 }
+                None if self.connect => {
+                    if let Some(t) = track {
+                        self.ctx = vec![t];
+                        self.order = vec![0];
+                        self.opos = 0;
+                    }
+                }
                 None => {
                     if self.skipped_uris.remove(&st_uri) {
                         // you removed it from the queue, but the device had it already
@@ -2391,6 +2472,13 @@ impl App {
         if key.is_empty() {
             return;
         }
+        if key == self.cfg.soloist_key && self.solo_ready {
+            // the same key, already running (e.g. opened from the menu): nothing to redo
+            if self.ui.get_dialog() == "soloist" {
+                self.ui.set_dialog(SharedString::new());
+            }
+            return;
+        }
         if key != self.cfg.soloist_key {
             // A new key: restart with it.
             if let Some(h) = self.solo.take() {
@@ -2405,7 +2493,7 @@ impl App {
         self.output = Output::Soloist;
         self.device_rows();
         self.solo_restarts = 0;
-        self.ensure_soloist(true);
+        self.ensure_soloist(!self.connect);
     }
 
     fn on_soloist(&mut self, ev: soloist::Ev) {
@@ -2415,6 +2503,16 @@ impl App {
             Ev::Connected => {}
             Ev::Auth { logged_in, active } => {
                 self.solo_active = active;
+                if logged_in && self.connect {
+                    // set up: remember Connect mode for the next start
+                    self.ui.set_connect_ready(true);
+                    if !self.cfg.connect_mode {
+                        self.cfg.connect_mode = true;
+                        save_config(&self.cfg);
+                    }
+                } else if !logged_in && self.connect {
+                    self.ui.set_connect_ready(false);
+                }
                 if logged_in && !self.solo_ready {
                     self.solo_ready = true;
                     self.solo_restarts = 0;
@@ -2684,6 +2782,13 @@ impl App {
     fn on_os(&mut self, cmd: media::Cmd) {
         use media::Cmd;
         let playing = self.ui.get_playing();
+        // Connect mode is only a receiver: when another device has the music, a "play" from the
+        // keyboard or headphones (AirPods switching over to this Mac send one) mustn't pull it
+        // back here, or the music ping-pongs between the iPhone and the Mac.
+        if self.connect && !self.solo_active && matches!(cmd, Cmd::Play | Cmd::Toggle | Cmd::Next | Cmd::Prev) {
+            log_line("Connect mode: ignored a play/skip from the keyboard or headphones (another device has the music)");
+            return;
+        }
         match cmd {
             Cmd::Play if !playing => self.toggle_play(),
             Cmd::Pause if playing => self.toggle_play(),
@@ -3260,7 +3365,7 @@ impl App {
         self.solo_ready = false;
         self.solo_dev = None;
         if self.mode == Mode::Live {
-            self.cfg.soloist_key.clear();
+            // the key stays (Connect mode and the next login use it); the pairing belongs to the account
             soloist::forget_pairing();
         }
         self.api = None;
@@ -3352,6 +3457,102 @@ impl App {
         }
     }
 
+    /// Connect mode: no login, no Web API; Glovebox is a Spotify Connect speaker (Soloist) shown
+    /// in compact mode. The cover area holds the setup steps until Soloist is paired.
+    fn enter_connect(&mut self, animate: bool) {
+        self.connect = true;
+        self.mode = Mode::Live;
+        self.api = None;
+        self.output = Output::Soloist;
+        self.ext_ctx = None;
+        self.ctx.clear();
+        self.order.clear();
+        self.opos = 0;
+        self.restore = None;
+        self.resume_pending = false;
+        self.ui.set_demo(false);
+        self.ui.set_logged_in(false);
+        self.ui.set_connect_mode(true);
+        self.ui.set_connect_ready(self.solo_ready);
+        self.ui.set_soloist_device(ss(&soloist::device_name()));
+        self.ui.set_soloist_key(ss(&self.cfg.soloist_key));
+        self.ui.set_playing(false);
+        self.refresh_now();
+        if self.ui.get_art_mode() == ArtMode::Full {
+            self.set_art_mode(ArtMode::Sidebar);
+        }
+        if !self.ui.get_compact() {
+            // Connect mode is always compact; cfg.compact stays the normal mode's own choice
+            let keep = self.cfg.compact;
+            if animate {
+                self.toggle_compact();
+            } else {
+                self.ui.set_compact(true);
+                self.ui.set_small_min(true);
+            }
+            self.cfg.compact = keep;
+            save_config(&self.cfg);
+        }
+        if self.cfg.soloist_key.is_empty() {
+            self.solo_ui("key", "");
+        } else if soloist::archive_url().is_none() {
+            self.solo_ui("error", &soloist::unsupported_reason());
+        } else {
+            self.ensure_soloist(false);
+        }
+    }
+
+    /// The red "x Connect" button: stop the speaker and go back to the start screen. The key
+    /// and the pairing are kept for next time.
+    fn exit_connect(&mut self) {
+        if let Some(h) = self.solo.take() {
+            h.stop();
+        }
+        self.solo_ready = false;
+        self.solo_active = false;
+        self.solo_dev = None;
+        self.connect = false;
+        self.mode = Mode::Login;
+        self.cfg.connect_mode = false;
+        save_config(&self.cfg);
+        self.ctx.clear();
+        self.order.clear();
+        self.opos = 0;
+        self.ui.set_playing(false);
+        self.ui.set_connect_ready(false);
+        self.ui.set_connect_mode(false);
+        self.ui.set_login_status(SharedString::new());
+        self.refresh_now();
+        if self.ui.get_compact() {
+            self.toggle_compact();
+        }
+    }
+
+    /// Menu: change the Soloist key (the same steps as the first setup).
+    fn open_soloist_key(&mut self) {
+        self.ui.set_soloist_device(ss(&soloist::device_name()));
+        self.ui.set_soloist_key(ss(&self.cfg.soloist_key));
+        self.solo_ui("key", "");
+        self.ui.set_dialog(ss("soloist"));
+    }
+
+    /// Menu: change the Client ID. A different one needs a new login.
+    fn save_client_id(&mut self, id: String) {
+        let id = id.trim().to_string();
+        if id == self.cfg.client_id {
+            return;
+        }
+        self.cfg.client_id = id.clone();
+        self.ui.set_client_id(ss(&id));
+        if self.mode == Mode::Live && !self.connect {
+            self.logout();
+            self.ui.set_login_status(ss("Client ID changed: log in again."));
+        } else {
+            self.cfg.refresh_token.clear();
+        }
+        save_config(&self.cfg);
+    }
+
     /// Asks GitHub once whether there's a newer Glovebox (set GLOVEBOX_NO_UPDATE_CHECK to skip).
     fn check_update(&mut self) {
         if std::env::var_os("GLOVEBOX_NO_UPDATE_CHECK").is_some() {
@@ -3425,6 +3626,35 @@ impl App {
 
     /// Compact mode: just the cover above the stereo. The bar's parts move into their compact
     /// places (compact-t in the UI) while the window shrinks around them, both over 320 ms.
+    /// Connect mode's window: the remembered cover size, or the default compact one.
+    fn connect_size(&self) -> slint::LogicalSize {
+        side_size(self.cfg.connect_side.unwrap_or(620.0).max(620.0))
+    }
+
+    /// Connect mode scales the window diagonally: once a resize settles, the window eases back to
+    /// the shape of cover + stereo, following whichever edge was dragged.
+    fn snap_connect_size(&mut self) {
+        let win = self.ui.window();
+        if !self.connect || win.is_maximized() || win.is_fullscreen() || WIN_ANIM.with(|t| t.running()) {
+            return;
+        }
+        let scale = win.scale_factor();
+        let now = win.size().to_logical(scale);
+        let extra = compact_size().height - 620.0; // title bar row + stereo
+        let last = self.cfg.connect_side.unwrap_or(620.0);
+        let (by_w, by_h) = (now.width, now.height - extra);
+        let side = if (by_w - last).abs() >= (by_h - last).abs() { by_w } else { by_h };
+        let side = side.max(620.0).round();
+        let want = side_size(side);
+        if (want.width - now.width).abs() > 1.5 || (want.height - now.height).abs() > 1.5 {
+            animate_window(&self.ui, None, want.to_physical(scale), 180, || {});
+        }
+        if self.cfg.connect_side != Some(side) {
+            self.cfg.connect_side = Some(side);
+            save_config(&self.cfg);
+        }
+    }
+
     fn toggle_compact(&mut self) {
         let on = !self.ui.get_compact();
         let win = self.ui.window();
@@ -3454,7 +3684,7 @@ impl App {
             self.normal_size = Some(win.size());
             let n = win.size().to_logical(scale);
             self.cfg.normal_size = Some((n.width, n.height));
-            compact_size().to_physical(scale)
+            if self.connect { self.connect_size() } else { compact_size() }.to_physical(scale)
         } else {
             self.normal_size.take().unwrap_or_else(|| {
                 let (w, h) = self.cfg.normal_size.unwrap_or((1300.0, 840.0));
@@ -3611,6 +3841,12 @@ fn avg_color(rgba: &[u8]) -> Color {
 
 // ---------------------------------------------------------------- main
 
+/// Covers come straight from Spotify's image server (no login needed).
+fn image_client() -> &'static reqwest::Client {
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    C.get_or_init(|| reqwest::Client::builder().timeout(Duration::from_secs(30)).build().unwrap())
+}
+
 /// Windows and Linux: Glovebox draws its own title bar. GLOVEBOX_SYSTEM_TITLEBAR=1 brings back the system's.
 fn custom_frame() -> bool {
     !cfg!(target_os = "macos")
@@ -3631,7 +3867,11 @@ fn mac_titlebar() -> bool {
 /// view buttons. With a system title bar, a 30 px attribution bar above the cover holds them instead.
 /// 620 px is about as narrow as the stereo goes with its parts rearranged.
 fn compact_size() -> slint::LogicalSize {
-    let w = 620.0;
+    side_size(620.0)
+}
+
+/// The compact window for a square cover of `w`: title bar row + cover + the 86 px stereo.
+fn side_size(w: f32) -> slint::LogicalSize {
     let top = if custom_frame() {
         30.0
     } else if mac_titlebar() {
@@ -3648,6 +3888,11 @@ thread_local! {
 
 /// Set once an update is installed: main() starts the new copy after shutting down.
 static RESTART: std::sync::Mutex<Option<update::Kind>> = std::sync::Mutex::new(None);
+
+thread_local! {
+    /// Connect mode: waits for a window resize to settle before snapping its proportions.
+    static SNAP: slint::Timer = slint::Timer::default();
+}
 
 /// Moves and resizes the window smoothly (physical pixels), then calls `done`. Starting a new one
 /// replaces the running one (its `done` is dropped). `pos` None leaves the position alone (Wayland
@@ -3717,6 +3962,7 @@ fn main() -> Result<(), slint::PlatformError> {
         max_before_compact: false,
         pre_full: None,
         update: None,
+        connect: false,
         model,
         mode: Mode::Login,
         cfg: cfg.clone(),
@@ -3823,7 +4069,29 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_custom_frame(custom_frame());
     ui.set_mac_titlebar(mac_titlebar());
     ui.on_toggle_compact(|| {
-        with(|a| a.toggle_compact());
+        with(|a| {
+            if !a.connect {
+                a.toggle_compact();
+            }
+        });
+    });
+    ui.on_enter_connect(|| {
+        with(|a| a.enter_connect(true));
+    });
+    ui.on_exit_connect(|| {
+        with(|a| a.exit_connect());
+    });
+    ui.on_open_soloist_key(|| {
+        with(|a| a.open_soloist_key());
+    });
+    ui.on_open_client_id(|| {
+        with(|a| {
+            a.ui.set_dialog_text(ss(&a.cfg.client_id));
+            a.ui.set_dialog("clientid".into());
+        });
+    });
+    ui.on_save_client_id(|id| {
+        with(|a| a.save_client_id(id.to_string()));
     });
     ui.on_update_press(|| {
         with(|a| a.update_press());
@@ -3854,6 +4122,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     // a frameless window still gets the system's drop shadow
                     w.set_undecorated_shadow(true);
                 });
+            }
+            if let winit::event::WindowEvent::Resized(_) = ev {
+                // Connect mode: snap to the cover's proportions once the resize stops
+                if with(|a| a.connect).unwrap_or(false) && !WIN_ANIM.with(|t| t.running()) {
+                    SNAP.with(|t| t.start(slint::TimerMode::SingleShot, Duration::from_millis(350), || {
+                        with(|a| a.snap_connect_size());
+                    }));
+                }
             }
             if let winit::event::WindowEvent::MouseInput { state: winit::event::ElementState::Pressed, button, .. } = ev {
                 match button {
@@ -3964,6 +4240,9 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     ui.on_star_now(|| {
         with(|a| {
+            if a.connect {
+                return;
+            }
             if let Some(t) = a.current().cloned() {
                 let on = !a.starred.contains(&t.id);
                 a.set_star(vec![t], on);
@@ -4025,6 +4304,12 @@ fn main() -> Result<(), slint::PlatformError> {
         with(|a| {
             a.shuffle = !a.shuffle;
             a.ui.set_shuffle(a.shuffle);
+            if a.connect {
+                if let Some(h) = &a.solo {
+                    h.cmd("set_shuffle", serde_json::json!({ "enabled": a.shuffle }));
+                }
+                return;
+            }
             if let Some(&cur) = a.order.get(a.opos) {
                 a.build_order(cur);
             }
@@ -4036,6 +4321,9 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     ui.on_toggle_repeat(|| {
         with(|a| {
+            if a.connect {
+                return;
+            }
             a.repeat = !a.repeat;
             a.ui.set_repeat(a.repeat);
             a.refresh_now();
@@ -4147,6 +4435,9 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_key(|text, ctrl, shift| with(|a| a.key(&text, ctrl, shift)).unwrap_or(false));
     ui.on_open_devices(|| {
         with(|a| {
+            if a.connect {
+                return;
+            }
             if a.mode == Mode::Demo {
                 a.status("Devices are available after logging in to Spotify");
                 return;
@@ -4222,6 +4513,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // ---- startup: demo flag, or resume a saved login
     if std::env::args().any(|a| a == "--demo") {
         with(|a| a.start_demo());
+    } else if cfg.connect_mode {
+        with(|a| a.enter_connect(false));
     } else if !cfg.client_id.is_empty() && !cfg.refresh_token.is_empty() && cfg.scopes_version < api::SCOPES_VERSION {
         ui.set_login_status(ss("Glovebox needs a new permission from Spotify (to change playlist pictures). Please log in once more."));
     } else if !cfg.client_id.is_empty() && !cfg.refresh_token.is_empty() {
@@ -4233,12 +4526,13 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // start as you left it: compact, or the normal window
-    let compact = with(|a| a.cfg.compact).unwrap_or(false);
+    // start as you left it: compact (always in Connect mode), or the normal window
+    let compact = with(|a| a.cfg.compact || a.connect).unwrap_or(false);
     if compact {
         ui.set_compact(true);
         ui.set_small_min(true);
-        ui.window().set_size(compact_size());
+        let size = with(|a| if a.connect { a.connect_size() } else { compact_size() }).unwrap_or_else(compact_size);
+        ui.window().set_size(size);
     } else {
         ui.window().set_size(slint::LogicalSize::new(1300.0, 840.0));
     }

@@ -93,6 +93,26 @@ component Divider inherits Rectangle {
     Rectangle { x: 5px; y: 6px; width: 1px; height: parent.height - 12px; background: #ffffff12; }
 }
 
+// Connect mode's sign in the title bar: red, wide, "x Connect". Clicking it leaves Connect mode.
+component ConnectPill inherits Rectangle {
+    callback clicked;
+    property <bool> down: ta.pressed && ta.has-hover;
+    width: 104px; height: 20px;
+    border-radius: 3px; border-width: 1px; border-color: #3a0b07;
+    background: root.down ? @linear-gradient(180deg, #8f241a 0%, #a52b1f 100%)
+        : ta.has-hover ? @linear-gradient(180deg, #e2483a 0%, #b02d20 100%)
+        : @linear-gradient(180deg, #d23f31 0%, #9e281c 100%);
+    drop-shadow-color: root.down ? transparent : #00000090; drop-shadow-offset-y: 1px; drop-shadow-blur: 1px;
+    Rectangle { x: 1px; y: 1px; width: parent.width - 2px; height: 1px; background: root.down ? transparent : #ffffff40; }
+    HorizontalLayout {
+        y: root.down ? 1px : 0px; height: root.height;
+        alignment: center; spacing: 7px;
+        Image { source: @image-url("icons/win-close.svg"); width: 8px; height: 8px; y: (parent.height - 8px) / 2; colorize: #ffffff; }
+        Text { text: "Connect"; color: #ffffff; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 // A top-level menu name in the custom title bar (Windows, Linux).
 component TitleMenuLabel inherits Rectangle {
     in property <string> text;
@@ -362,8 +382,9 @@ export component AppWindow inherits Window {
     preferred-width: 1280px;
     preferred-height: 820px;
     // compact mode lets the window shrink to the small player (Rust lowers these while it animates)
-    min-width: root.small-min ? 360px : 900px;
-    min-height: root.small-min ? 360px : 600px;
+    // Connect mode: no smaller than its default (cover + stereo); it scales up diagonally from there
+    min-width: root.connect-mode ? 620px : root.small-min ? 360px : 900px;
+    min-height: root.connect-mode ? root.row-h + 706px : root.small-min ? 360px : 600px;
     background: Pal.base;
     default-font-family: "Noto Sans";
     icon: @image-url("icons/app.png");
@@ -460,11 +481,20 @@ export component AppWindow inherits Window {
     property <float> compact-t: root.compact ? 1 : 0;
     animate compact-t { duration: 320ms; easing: cubic-bezier(0.45, 0.0, 0.2, 1.0); }
     callback toggle-compact();
+    // Connect mode: Glovebox only as a Spotify Connect speaker (Soloist), no Web API, always compact
+    in property <bool> connect-mode;
+    in property <bool> connect-ready;          // Soloist is paired and ready
+    callback enter-connect();
+    callback exit-connect();
+    callback open-soloist-key();                // menu: change the Soloist key
+    callback open-client-id();                  // menu: change the Spotify Client ID
+    callback save-client-id(string);
     property <bool> vol-flash;
     // what the display shows (shared by the player bar and the full-screen unit)
     property <string> display-title: root.vol-flash ? "VOLUME " + Math.round(root.volume * 30) : root.has-track ? root.now-title : "GLOVEBOX";
     property <string> display-artist: root.has-track ? root.now-artist : "";
-    property <string> display-album: root.has-track ? root.now-album : "";
+    // Connect mode at its default size shows only the artist; scaled up, the album too
+    property <string> display-album: !root.has-track || (root.connect-mode && root.width < 680px) ? "" : root.now-album;
     // where the sound is coming from: GLOVEBOX (Soloist on this computer) or the Connect device, e.g. IPHONE
     property <string> display-device: !root.has-track ? "" : root.device-name == "This computer" ? "GLOVEBOX" : root.device-name.to-uppercase();
     function change-volume(v: float) {
@@ -568,7 +598,10 @@ export component AppWindow inherits Window {
             title: "File";
             MenuItem { title: "New Playlist…"; enabled: root.logged-in || root.demo; activated => { root.open-dialog("new", ""); } }
             MenuSeparator { }
-            MenuItem { title: root.logged-in || root.demo ? "Log Out" : "Log In"; activated => { if root.logged-in || root.demo { root.logout(); } else { root.login(); } } }
+            MenuItem { title: root.connect-mode ? "Leave Connect Mode" : root.logged-in || root.demo ? "Log Out" : "Log In"; activated => { if root.connect-mode { root.exit-connect(); } else if root.logged-in || root.demo { root.logout(); } else { root.login(); } } }
+            MenuSeparator { }
+            MenuItem { title: "Spotify Client ID…"; activated => { root.open-client-id(); } }
+            MenuItem { title: "Spotify Soloist Key…"; activated => { root.open-soloist-key(); } }
         }
         Menu {
             title: "Edit";
@@ -593,9 +626,9 @@ export component AppWindow inherits Window {
             MenuItem { title: "Previous"; activated => { root.prev(); } }
             MenuSeparator { }
             MenuItem { title: "Shuffle"; checkable: true; checked: root.shuffle; activated => { root.toggle-shuffle(); } }
-            MenuItem { title: "Repeat"; checkable: true; checked: root.repeat; activated => { root.toggle-repeat(); } }
+            MenuItem { title: "Repeat"; checkable: true; checked: root.repeat; enabled: !root.connect-mode; activated => { root.toggle-repeat(); } }
             MenuSeparator { }
-            MenuItem { title: "Play On…"; enabled: !root.demo; activated => { root.open-devices(); } }
+            MenuItem { title: "Play On…"; enabled: !root.demo && !root.connect-mode; activated => { root.open-devices(); } }
         }
         Menu {
             title: "Help";
@@ -1073,12 +1106,15 @@ export component AppWindow inherits Window {
                         padding-left: 10px; padding-right: 11px; padding-top: 10px; padding-bottom: 10px;
                         Vfd {
                             playing: root.playing; has-track: root.has-track;
-                            title: root.display-title; artist: root.display-artist; album: root.display-album; device: root.display-device;
+                            title: root.display-title; artist: root.display-artist; album: root.display-album;
+                            // compact mode: the waves show another device is playing; its name would crowd out artist and album
+                            device: root.compact && (root.device-name != "This computer" || root.connect-mode) ? "" : root.display-device;   // the waves say it
                             title-clicked => { root.go-now-source(); }
                             artist-clicked => { root.go-now-artist(); }
                             album-clicked => { root.go-now-album(); }
                             position-ms: root.position-ms; duration-ms: root.duration-ms; track-no: root.track-no;
                             shuffle: root.shuffle; repeat: root.repeat;
+                            streaming: root.device-name != "This computer" || root.connect-mode;   // Connect mode only ever receives
                             fmt-time(ms) => { root.fmt-time(ms) }
                             ghost(t) => { root.ghost(t) }
                             seek(v) => { root.seek(v); }
@@ -1090,6 +1126,7 @@ export component AppWindow inherits Window {
                         horizontal-stretch: 0;
                         pad-right: 8px;
                         compact: root.compact-t;
+                        connect: root.connect-mode;
                         starred: root.now-starred; has-track: root.has-track; shuffle: root.shuffle; repeat: root.repeat;
                         remote: root.device-name != "This computer"; volume: root.volume;
                         like => { root.star-now(); }
@@ -1149,6 +1186,79 @@ export component AppWindow inherits Window {
                         Cover { x: (0 - root.slide) * art.side; width: art.side; height: art.side; source: root.now-cover; tint: root.tint; }
                         Cover { x: (1 - root.slide) * art.side; width: art.side; height: art.side; source: root.next-cover; tint: root.tint; }
                         TouchArea { double-clicked => { root.set-art-mode(ArtMode.full); } }
+                    }
+                    // Connect mode: setting up (the key, then pairing), or ready with nothing playing yet
+                    if root.connect-mode && (!root.connect-ready || !root.has-track): Rectangle {
+                        background: @linear-gradient(180deg, #2c2c2c 0%, #1a1a1a 100%);
+                        TouchArea { }
+                        VerticalLayout {
+                            padding: 32px; spacing: 14px; alignment: center;
+                            Text { text: "Connect mode"; color: #ffffff; font-size: 24px; font-weight: 700; }
+                            Text {
+                                text: "Glovebox becomes a Spotify Connect speaker: choose music in the Spotify app on your phone or computer, and it plays here.";
+                                color: #c8c8c8; wrap: word-wrap; font-size: Pal.font;
+                            }
+                            if !root.connect-ready && root.soloist-msg != "" && root.soloist-stage != "pair": Text {
+                                text: root.soloist-msg; color: root.soloist-stage == "error" ? #ffb38a : #f0d48a; wrap: word-wrap; font-size: Pal.font;
+                            }
+                            if !root.connect-ready && (root.soloist-stage == "key" || root.soloist-stage == "error"): VerticalLayout {
+                                spacing: 10px;
+                                HorizontalLayout {
+                                    Text { width: 22px; text: "1."; color: #ffffff; font-size: Pal.font; }
+                                    Text { horizontal-stretch: 1; text: "Open Spotify's key page, log in, accept the terms and press Generate."; color: #ffffff; wrap: word-wrap; font-size: Pal.font; }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 22px; alignment: start;
+                                    Bevel { text: "Open the Key Page ↗"; clicked => { root.soloist-key-page(); } }
+                                }
+                                HorizontalLayout {
+                                    Text { width: 22px; text: "2."; color: #ffffff; font-size: Pal.font; }
+                                    Text { horizontal-stretch: 1; text: "Copy the key and paste it here:"; color: #ffffff; wrap: word-wrap; font-size: Pal.font; }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 22px; spacing: 8px;
+                                    Field { horizontal-stretch: 1; text <=> root.soloist-key; placeholder: "Soloist API key"; accepted => { root.soloist-setup(); } }
+                                    Bevel { horizontal-stretch: 0; text: root.soloist-stage == "error" ? "Try Again" : "Set Up"; bold: true; enabled: root.soloist-key != ""; clicked => { root.soloist-setup(); } }
+                                }
+                                Text { text: "The key is stored only on this computer."; color: #8d8d8d; font-size: 12px; }
+                            }
+                            if !root.connect-ready && root.soloist-stage == "working": HorizontalLayout {
+                                spacing: 10px;
+                                Rectangle {
+                                    width: 8px;
+                                    Rectangle {
+                                        width: 8px; height: 8px; border-radius: 4px; y: (parent.height - 8px) / 2;
+                                        background: Pal.green; drop-shadow-color: #9fd400c0; drop-shadow-blur: 6px;
+                                        opacity: Math.mod(animation-tick() / 1ms, 1000) < 500 ? 1 : 0.3;
+                                    }
+                                }
+                                Text { text: "Working…"; color: #d6d6d6; font-size: Pal.font; }
+                            }
+                            if (!root.connect-ready && root.soloist-stage == "pair") || root.connect-ready: VerticalLayout {
+                                spacing: 10px;
+                                Text {
+                                    text: root.connect-ready ? "Ready. In the Spotify app on your phone or computer, tap the devices icon and choose:"
+                                        : "One last step: pair it. On your phone (or another computer) on the same Wi-Fi, open the Spotify app, tap the devices icon and choose:";
+                                    color: #d6d6d6; wrap: word-wrap; font-size: Pal.font;
+                                }
+                                Rectangle {
+                                    height: 34px; border-radius: 4px; border-width: 1px; border-color: #111111;
+                                    background: #2a2a2a;
+                                    HorizontalLayout {
+                                        padding-left: 12px; spacing: 10px;
+                                        Rectangle {
+                                            width: 7px;
+                                            Rectangle { width: 7px; height: 7px; border-radius: 3.5px; y: (parent.height - 7px) / 2; background: Pal.green; drop-shadow-color: #9fd400c0; drop-shadow-blur: 6px; }
+                                        }
+                                        Text { text: root.soloist-device; color: #ffffff; font-size: 14px; vertical-alignment: center; }
+                                    }
+                                }
+                                Text {
+                                    text: root.connect-ready ? "Whatever you play there shows up here." : "Start any song there. You only need to do this once.";
+                                    color: #a8a8a8; wrap: word-wrap; font-size: 12px;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1222,6 +1332,7 @@ export component AppWindow inherits Window {
                     album-clicked => { root.go-now-album(); }
                     position-ms: root.position-ms; duration-ms: root.duration-ms; track-no: root.track-no;
                     shuffle: root.shuffle; repeat: root.repeat;
+                    streaming: root.device-name != "This computer" || root.connect-mode;   // Connect mode only ever receives
                     fmt-time(ms) => { root.fmt-time(ms) }
                     ghost(t) => { root.ghost(t) }
                     seek(v) => { root.seek(v); }
@@ -1267,6 +1378,7 @@ export component AppWindow inherits Window {
         else if root.dlg-kind == "rename" { root.rename-playlist(root.dialog-target, root.dialog-text); }
         else if root.dlg-kind == "desc" { root.describe-playlist(root.dialog-target, root.dialog-text); }
         else if root.dlg-kind == "delete" { root.delete-playlist(root.dialog-target); }
+        else if root.dlg-kind == "clientid" { root.save-client-id(root.dialog-text); }
         root.dialog = "";
     }
     // the update popup (Rust sets these when GitHub has a newer release)
@@ -1315,6 +1427,7 @@ export component AppWindow inherits Window {
                         : root.dlg-kind == "devices" ? "Play on"
                         : root.dlg-kind == "soloist" ? "Play on this computer"
                         : root.dlg-kind == "update" ? "Glovebox " + root.update-version + " is available"
+                        : root.dlg-kind == "clientid" ? "Spotify Client ID"
                         : "About Glovebox";
                     color: #ffffff; font-size: 16px; font-weight: 700;
                 }
@@ -1345,9 +1458,13 @@ export component AppWindow inherits Window {
                         Text { text: "Click the square to add a picture from this computer (optional)."; color: #9a9a9a; font-size: 11px; wrap: word-wrap; }
                     }
                 }
-                if root.dlg-kind == "rename" || root.dlg-kind == "desc": Field {
+                if root.dlg-kind == "clientid": Text {
+                    text: "The Client ID of your Spotify developer app. Changing it logs you out; then log in again with the new one.";
+                    color: #d0d0d0; wrap: word-wrap; font-size: Pal.font;
+                }
+                if root.dlg-kind == "rename" || root.dlg-kind == "desc" || root.dlg-kind == "clientid": Field {
                     text <=> root.dialog-text;
-                    placeholder: root.dlg-kind == "desc" ? "Description" : "Playlist name";
+                    placeholder: root.dlg-kind == "desc" ? "Description" : root.dlg-kind == "clientid" ? "Client ID" : "Playlist name";
                     init => { self.focus(); }
                     accepted => { root.dialog-accept(); }
                 }
@@ -1529,7 +1646,7 @@ export component AppWindow inherits Window {
     }
 
     // ---------------- login ----------------
-    if !root.logged-in && !root.demo: Rectangle {
+    if !root.logged-in && !root.demo && !root.connect-mode: Rectangle {
         x: 0; y: root.frame-h; width: root.width; height: root.height - root.frame-h;
         background: @linear-gradient(180deg, #3a3a3a 0%, #1c1c1c 100%);
         TouchArea { }
@@ -1582,6 +1699,27 @@ export component AppWindow inherits Window {
                     Bevel { text: "Try Demo Mode"; clicked => { root.start-demo(); } }
                 }
                 if root.login-status != "": Text { text: root.login-status; color: #e8e8e8; wrap: word-wrap; font-size: 12px; }
+                // or: no developer app at all, just a Connect speaker
+                Rectangle {
+                    height: 14px;
+                    Rectangle { y: 6px; height: 1px; background: #262626; }
+                    Rectangle { y: 7px; height: 1px; background: #565656; }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1; spacing: 2px; alignment: center;
+                        Text { text: "Connect only"; color: #ffffff; font-size: Pal.font; font-weight: 700; }
+                        Text {
+                            text: "No developer app: pick music in the Spotify app on your phone or computer, and Glovebox plays it. Needs only a Soloist key.";
+                            color: #b8b8b8; wrap: word-wrap; font-size: 12px;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Bevel { text: "Connect Only"; clicked => { root.enter-connect(); } }
+                    }
+                }
             }
         }
     }
@@ -1607,7 +1745,10 @@ export component AppWindow inherits Window {
                     Menu {
                         MenuItem { title: "New Playlist…"; enabled: root.logged-in || root.demo; activated => { root.open-dialog("new", ""); } }
                         MenuSeparator { }
-                        MenuItem { title: root.logged-in || root.demo ? "Log Out" : "Log In"; activated => { if root.logged-in || root.demo { root.logout(); } else { root.login(); } } }
+                        MenuItem { title: root.connect-mode ? "Leave Connect Mode" : root.logged-in || root.demo ? "Log Out" : "Log In"; activated => { if root.connect-mode { root.exit-connect(); } else if root.logged-in || root.demo { root.logout(); } else { root.login(); } } }
+            MenuSeparator { }
+            MenuItem { title: "Spotify Client ID…"; activated => { root.open-client-id(); } }
+            MenuItem { title: "Spotify Soloist Key…"; activated => { root.open-soloist-key(); } }
                     }
                     TitleMenuLabel { y: 4px; height: parent.height - 8px; text: "File"; clicked => { file-m.show({ x: 0, y: 26px }); } }
                 }
@@ -1647,9 +1788,9 @@ export component AppWindow inherits Window {
                         MenuItem { title: "Previous"; activated => { root.prev(); } }
                         MenuSeparator { }
                         MenuItem { title: "Shuffle"; checkable: true; checked: root.shuffle; activated => { root.toggle-shuffle(); } }
-                        MenuItem { title: "Repeat"; checkable: true; checked: root.repeat; activated => { root.toggle-repeat(); } }
+                        MenuItem { title: "Repeat"; checkable: true; checked: root.repeat; enabled: !root.connect-mode; activated => { root.toggle-repeat(); } }
                         MenuSeparator { }
-                        MenuItem { title: "Play On…"; enabled: !root.demo; activated => { root.open-devices(); } }
+                        MenuItem { title: "Play On…"; enabled: !root.demo && !root.connect-mode; activated => { root.open-devices(); } }
                     }
                     TitleMenuLabel { y: 4px; height: parent.height - 8px; text: "Playback"; clicked => { play-m.show({ x: 0, y: 26px }); } }
                 }
@@ -1668,7 +1809,20 @@ export component AppWindow inherits Window {
             alignment: end;
             padding-right: root.custom-frame ? 0px : 8px;
             // the cover's view buttons (and in compact mode Spotify's logo), each group set off by a groove
-            if root.has-track || root.compact: HorizontalLayout {
+            if root.connect-mode: HorizontalLayout {
+                if root.custom-frame: Divider { }
+                HorizontalLayout {
+                    padding-left: 4px;
+                    SpotifyLink { logo: root.spotify-logo; logo-h: 21px; show-label: false; clicked => { root.open-spotify-now(); } }
+                    Divider { }
+                }
+                VerticalLayout {
+                    alignment: center; padding-left: 2px; padding-right: 2px;
+                    ConnectPill { clicked => { root.exit-connect(); } }
+                }
+                if root.custom-frame: Divider { }
+            }
+            if !root.connect-mode && (root.has-track || root.compact): HorizontalLayout {
                 if root.custom-frame: Divider { }
                 if root.compact: HorizontalLayout {
                     padding-left: 4px;

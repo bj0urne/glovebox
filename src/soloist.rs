@@ -300,6 +300,7 @@ async fn run(
                 let Some(Ok(msg)) = msg else { break };
                 if let Ok(t) = msg.to_text() {
                     if let Ok(v) = serde_json::from_str::<Value>(t) {
+                        keep_sample(&v, t);
                         if let Some(ev) = parse_event(&v) { on_event(ev); }
                     }
                 }
@@ -307,6 +308,68 @@ async fn run(
         }
     }
     Ok(())
+}
+
+/// Keeps the first few song reports of each run in `soloist-messages.log` (next to
+/// glovebox.log), so how Soloist describes a song (cover, artists...) can be checked.
+fn keep_sample(v: &Value, raw: &str) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let kind = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
+    if !matches!(kind, "track_changed" | "playback_state" | "player_state") || v.get("item").is_none() {
+        return;
+    }
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let Some(dir) = dirs::data_dir().map(|d| d.join("glovebox")) else { return };
+    let path = dir.join("soloist-messages.log");
+    let mut text = if n == 0 { String::new() } else { std::fs::read_to_string(&path).unwrap_or_default() };
+    if n >= 6 {
+        return;
+    }
+    let cut: String = raw.chars().take(8000).collect();
+    text.push_str(&cut);
+    text.push_str("\n\n");
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(&path, text);
+}
+
+/// Every picture in a Soloist entity (the song's own, then its album's, wherever they sit):
+/// (url, width or a size rank). Spotify image URIs (`spotify:image:<id>`) become https links.
+fn find_images(v: &Value, depth: usize, out: &mut Vec<(String, u64)>) {
+    if depth > 8 {
+        return;
+    }
+    match v {
+        Value::Object(m) => {
+            let url = m.get("url").or_else(|| m.get("uri")).and_then(|x| x.as_str()).unwrap_or("");
+            let url = if let Some(id) = url.strip_prefix("spotify:image:") {
+                format!("https://i.scdn.co/image/{id}")
+            } else {
+                url.to_string()
+            };
+            if url.starts_with("http") && (url.contains("/image/") || url.contains("scdn.co") || m.contains_key("size") || m.contains_key("width")) {
+                let w = m.get("width").and_then(|x| x.as_u64()).unwrap_or_else(|| {
+                    match m.get("size").and_then(|x| x.as_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+                        "xlarge" => 1000,
+                        "large" => 640,
+                        "default" | "medium" => 300,
+                        "small" => 64,
+                        _ => 1,
+                    }
+                });
+                out.push((url, w));
+            }
+            for x in m.values() {
+                find_images(x, depth + 1, out);
+            }
+        }
+        Value::Array(a) => {
+            for x in a {
+                find_images(x, depth + 1, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -321,16 +384,22 @@ pub fn entity_track(e: &Value) -> Option<TrackInfo> {
     }
     let d = e.get("decorations").cloned().unwrap_or(Value::Null);
     let name = d.get("identity").map(|i| s(i, "name")).unwrap_or_default();
-    let artists = d
+    // creators[] are entity envelopes: { "entity": { "uri": "spotify:artist:…", "decorations": … } }
+    // (older/other shapes put the decorations straight on the creator)
+    let creators: Vec<Value> = d
         .get("creators")
         .and_then(|c| c.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|c| c.get("decorations").and_then(|d| d.get("identity")).map(|i| s(i, "name")))
-                .filter(|n| !n.is_empty())
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
+        .map(|a| a.iter().map(|c| c.get("entity").cloned().unwrap_or_else(|| c.clone())).collect())
+        .unwrap_or_default();
+    let artists = creators
+        .iter()
+        .map(|c| c.get("decorations").and_then(|d| d.get("identity")).map(|i| s(i, "name")).unwrap_or_else(|| s(c, "name")))
+        .filter(|n| !n.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let artist_id = creators
+        .iter()
+        .find_map(|c| s(c, "uri").strip_prefix("spotify:artist:").map(|x| x.to_string()))
         .unwrap_or_default();
     let album = d
         .get("parent")
@@ -339,12 +408,15 @@ pub fn entity_track(e: &Value) -> Option<TrackInfo> {
         .and_then(|d| d.get("identity"))
         .map(|i| s(i, "name"))
         .unwrap_or_default();
-    let covers = d.get("visual_identity").and_then(|v| v.get("cover")).and_then(|c| c.as_array()).cloned().unwrap_or_default();
-    let pick = |sizes: &[&str]| {
-        sizes.iter().find_map(|sz| covers.iter().find(|c| s(c, "size") == *sz).map(|c| s(c, "url"))).unwrap_or_default()
-    };
-    let big = pick(&["xlarge", "large", "default", "small"]);
-    let small = pick(&["default", "small", "large"]);
+    // the cover: wherever Soloist keeps it (the song's visual identity, or its album's)
+    let mut imgs = Vec::new();
+    find_images(&d, 0, &mut imgs);
+    if imgs.is_empty() {
+        find_images(e, 0, &mut imgs);
+    }
+    imgs.sort_by_key(|(_, w)| *w);
+    let big = imgs.iter().rev().find(|(_, w)| *w <= 1000).or(imgs.last()).map(|(u, _)| u.clone()).unwrap_or_default();
+    let small = imgs.iter().find(|(_, w)| *w >= 200).or(imgs.last()).map(|(u, _)| u.clone()).unwrap_or_default();
     let dur = d.get("playback").and_then(|p| p.get("duration_ms")).and_then(|x| x.as_u64()).unwrap_or(0);
     Some(TrackInfo {
         id: uri.rsplit(':').next().unwrap_or("").to_string(),
@@ -361,7 +433,7 @@ pub fn entity_track(e: &Value) -> Option<TrackInfo> {
             .map(|e| s(e, "uri"))
             .and_then(|u| u.strip_prefix("spotify:album:").map(|x| x.to_string()))
             .unwrap_or_default(),
-        artist_id: String::new(),
+        artist_id,
         cover_small: small,
     })
 }

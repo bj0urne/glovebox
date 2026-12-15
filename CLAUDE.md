@@ -25,6 +25,44 @@ Linux .deb.
 | `build-macos.sh` | Builds Glovebox.app (iconset via sips/iconutil, ad-hoc codesign) into ~/Applications. |
 | `.github/workflows/build.yml` | CI builds for all three OSes. |
 
+## Where we are (handoff, 2026-12-15)
+
+- **Released:** 0.6.9 is committed and pushed to `main` (2026-12-15); the owner creates the
+  release/tag in GitHub's UI (this environment can't create tags or releases). Repo is public.
+  Next version: wait for his say-so; ask before committing.
+- **0.6.9** holds:
+  - LED toggles: LED bottom-left, no "stays pressed"; SOURCE key pulses a green LED when another
+    device plays; wi-fi "streaming waves" before the clock; the display's text runs up to the
+    clock block; the device name is hidden in compact mode.
+  - Device switching uses Spotify's transfer (keeps the position).
+  - Box-and-arrow icon after the Spotify logo; the restart fix (in 0.6.8 already).
+  - **Connect mode** (see "Design decisions" below), tested only against the fake Soloist.
+- **Connect-mode fixes after the owner's report (in 0.6.9):**
+  - Covers: `entity_track` now finds any picture in the entity (`find_images`: any object
+    with an http `url`/`uri`, or `spotify:image:<id>` → i.scdn.co; widest ≤1000 px for the big
+    cover). The first 6 song reports of each run are saved raw to `soloist-messages.log`
+    (next to glovebox.log), so the real JSON shape can be checked. **Real Soloist:** confirmed working on the owner's Mac.
+  - Ping-pong (iPhone ↔ Mac): in Connect mode, OS media play/toggle/next/prev (keyboard,
+    AirPods, Now Playing) are ignored while Soloist isn't the active device (`on_os`, logged).
+    Advice given: AirPods "Connect to This Mac: When Last Connected to This Mac".
+  - Strictly receiving: streaming waves always in Connect mode, the GLOVEBOX label left out
+    (the waves say it). SOURCE's slot is covered by a `BlankPlate` (dark blued steel, two
+    slotted screws, stereo.slint) in the same 2x2 block, so you can tell a key is missing.
+  - Artist: Soloist's `creators[]` are envelopes (`{ "entity": { uri, decorations } }`, per
+    Spotify's WebSocket API docs); `entity_track` reads them (and `artist_id`).
+  - Display: artist only at the default size; the album shows once the window is ≥ 680 px wide.
+  - Diagonal scaling: min size = the default (620 + row + 86). After a resize settles (350 ms,
+    `SNAP` timer from the winit Resized event), `snap_connect_size` eases the window back to
+    cover + stereo proportions, following whichever edge moved; the side is saved
+    (`cfg.connect_side`) and used at startup and when entering Connect mode.
+    A live lock during the drag (macOS `windowWillResize:toSize:`, Windows WM_SIZING, X11 aspect
+    hints) was built and then reverted on the owner's request: on his Mac it jumped between
+    sizes while dragging. Keep the snap-after-release unless he asks again.
+  - Waves: the owner reported none on his Mac; they show with the fake Soloist (1x and 2x).
+    Unresolved: ask for soloist-messages.log / a screenshot (they're ghost-coloured when
+    `playing` is false, so a wrong playing state would hide them).
+  - Closing the Spotify app keeps Glovebox playing: normal Connect behaviour (told the owner).
+
 ## Spotify constraints (important, they explain odd-looking code)
 
 - Personal Client IDs are in **Development Mode**. Since Feb/Mar 2026 Spotify:
@@ -116,6 +154,24 @@ Linux .deb.
     `glovebox-linux-<arch>.tar.gz`, `glovebox_*_amd64.deb`, `Glovebox-macos-*.zip`, `*.exe`.
   - Test with a mock server (`/tmp/mockrel/server.py` in the cloud workspace, port 9998) and a
     copy of the binary somewhere writable, since UPDATE replaces the running file.
+- **Connect mode** (`connect`, `cfg.connect_mode`; "Connect Only" on the setup card): Glovebox is
+  only a Spotify Connect speaker. No login and **no Web API calls at all** (`api` is None):
+  - Soloist does everything: its events give the song, artist, album and cover (covers come
+    from Spotify's image server via `image_client()`, no API); play/pause, next/prev, seek,
+    volume and shuffle go to Soloist's own commands. LIKE, REPEAT and SOURCE are disabled
+    (`KeyBank.connect`), so are View → Compact and Playback → Play On… / Repeat.
+  - Always compact. The cover area shows the setup until Soloist is paired (key → working →
+    pair, the same `soloist-stage`s as the Soloist dialog), and a "Ready, choose <device>"
+    panel while nothing plays. `follow_uri` adopts whatever Soloist reports.
+  - The title bar row shows Spotify's logo and a red "x Connect" (`ConnectPill`) instead of
+    the view buttons; it (or File → Leave Connect Mode) stops Soloist and goes back to the
+    start screen at the normal size. The key and pairing are kept.
+  - `cfg.connect_mode` is saved once Soloist is ready, so the next start goes straight in.
+    `cfg.compact` stays the normal mode's own choice.
+  - File → Spotify Client ID… / Spotify Soloist Key… change the keys any time (a new Client ID
+    logs you out). A normal Log Out keeps the Soloist key (it forgets the pairing).
+  - Test: `/tmp/connect_run.sh fresh|keep` with the fake Soloist (`FAKE_SOLO_UNPAIRED=1`,
+    `FAKE_SOLO_NOTRACK=1` show the pairing / ready screens).
 - **Selection:** a click on empty space anywhere (a background TouchArea, the sidebar's empty
   space, the list below the last song) or on a sidebar item clears it. Buttons and menus keep
   it, since they act on it.
@@ -128,7 +184,17 @@ Linux .deb.
   - The star glyph has 3 px of air in its box, so it uses `x: -3px`; the speaker uses
     `x: -1px`.
 - **Player bar keys** (LIKE, SHUFFLE, REPEAT, SOURCE) and the volume knob each get a
-  fixed 60 px column, so they are equally spaced.
+  fixed 60 px column, so they are equally spaced. Every key has an LED; none stays pressed
+  in. SOURCE's LED is green and breathes (`pulse`, 0.5 s on / 0.5 s off) while another device plays.
+- **LED toggles** (`LedToggle`, e.g. Public): the LED sits in the bottom-left corner and shows
+  "on"; the button itself only sinks while it's clicked.
+- **Streaming waves** in the display (`Vfd.streaming`, another device playing): a wi-fi style
+  icon before the time; while playing it steps 1 → 2 → 3 bars every 0.5 s (unlit bars in the
+  ghost colour).
+- **Display layout:** the clock block (waves + time, and TR SHUF RPT under it) sits on the
+  right and is only as wide as it needs (`top-w`, `bot-w`); the song line runs up to the
+  waves/clock and the artist/album line and seek bar up to TR SHUF RPT. In compact mode the device name is
+  left out of the bar's display (the waves say it), so artist and album have room.
 - **Display (VFD)**:
   - The title line is `▸` + Marquee(20px).
   - The artist/album line (15px) is **flush left** (no indent), in line with the progress
@@ -184,6 +250,10 @@ Retry-After waits, and then *everything* fails (empty sidebar, empty lists). So:
 - **The log:** status messages are appended to `glovebox.log` in the data folder
   (macOS: `~/Library/Application Support/glovebox/`). Ask the owner for it when something
   fails.
+- **Switching device while playing** (`pick_device` → `transfer_playing`): uses Spotify's
+  transfer (`PUT /me/player`, play) so the session moves with its position and following
+  songs, like Spotify's own device picker. Re-sending the songs with `position_ms` made the
+  desktop app start from the beginning. Only falls back to `remote_play(pos)` if transfer fails.
 - **Remote output** polls `/me/player` every 1.5 s. Keep it that way only while playing on
   a Connect device.
 

@@ -122,15 +122,15 @@ export component RoundBtn inherits Rectangle {
 }
 
 // Latching button with a small LED under the icon.
+// The LED says it's on; the button itself only sinks while it's being clicked.
 export component LedToggle inherits Bevel {
     in property <bool> lit;
-    on: root.lit;
     width: 34px; height: 34px; pad: 0px;
     icon-size: 14px;
     led := Rectangle {
         width: 5px; height: 5px; border-radius: 2.5px;
-        x: (parent.width - self.width) / 2;
-        y: parent.height - 9px + (root.lit ? 1px : 0px);
+        x: 5px;
+        y: parent.height - 10px;
         background: root.lit ? @radial-gradient(circle, #eaff9a 0%, #9fd400 60%, #6a8f00 100%) : #141414;
         border-width: root.lit ? 0px : 1px;
         border-color: #000000;
