@@ -204,17 +204,46 @@ component TileView inherits Rectangle {
 component Shelf inherits VerticalLayout {
     in property <string> title;
     in property <[Tile]> tiles;
+    // search results: the title gets a little arrow that folds the row away (up = open, down = folded)
+    in property <bool> collapsible;
+    in-out property <bool> collapsed;
     callback open(string, string);
+    property <float> shown: root.collapsed ? 0 : 1;
+    animate shown { duration: 220ms; easing: ease-in-out; }
     spacing: 2px;
     HorizontalLayout {
         spacing: 6px;
-        Text { text: root.title; color: #b5b5b5; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+        Rectangle {
+            horizontal-stretch: 0;
+            HorizontalLayout {
+                spacing: 4px;
+                Text { text: root.title; color: fold.has-hover ? #e6e6e6 : #b5b5b5; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                if root.collapsible: Rectangle {
+                    width: 12px;
+                    Image {
+                        y: (parent.height - 10px) / 2; width: 10px; height: 10px;
+                        source: root.collapsed ? @image-url("icons/down.svg") : @image-url("icons/up.svg");
+                        colorize: fold.has-hover ? #e6e6e6 : #9a9a9a;
+                    }
+                }
+            }
+            // title and arrow together are the click target (laid over them, not a layout item)
+            fold := TouchArea { enabled: root.collapsible; mouse-cursor: root.collapsible ? pointer : default; clicked => { root.collapsed = !root.collapsed; } }
+        }
         Rectangle { horizontal-stretch: 1; }
-        Bevel { width: 24px; height: 20px; pad: 0px; icon: @image-url("icons/back.svg"); icon-size: 9px; enabled: flick.content-x < 0; clicked => { flick.content-x = min(0px, flick.content-x + flick.width * 0.8); } }
-        Bevel { width: 24px; height: 20px; pad: 0px; icon: @image-url("icons/forward.svg"); icon-size: 9px; enabled: flick.content-x > flick.width - row.preferred-width; clicked => { flick.content-x = max(flick.width - row.preferred-width, flick.content-x - flick.width * 0.8); } }
+        Rectangle {
+            width: 50px;
+            opacity: root.shown;
+            visible: self.opacity > 0.01;
+            HorizontalLayout {
+                spacing: 2px;
+                Bevel { width: 24px; height: 20px; pad: 0px; icon: @image-url("icons/back.svg"); icon-size: 9px; enabled: flick.content-x < 0; clicked => { flick.content-x = min(0px, flick.content-x + flick.width * 0.8); } }
+                Bevel { width: 24px; height: 20px; pad: 0px; icon: @image-url("icons/forward.svg"); icon-size: 9px; enabled: flick.content-x > flick.width - row.preferred-width; clicked => { flick.content-x = max(flick.width - row.preferred-width, flick.content-x - flick.width * 0.8); } }
+            }
+        }
     }
     flick := Flickable {
-        height: 132px;
+        height: 132px * root.shown;
         min-width: 100px;
         max-width: 100000px;
         horizontal-stretch: 1;
@@ -383,7 +412,7 @@ export component AppWindow inherits Window {
     preferred-height: 820px;
     // compact mode lets the window shrink to the small player (Rust lowers these while it animates)
     // Connect mode: no smaller than its default (cover + stereo); it scales up diagonally from there
-    min-width: root.connect-mode ? 620px : root.small-min ? 360px : 900px;
+    min-width: root.connect-mode ? 620px : root.small-min ? 360px : 940px;
     min-height: root.connect-mode ? root.row-h + 706px : root.small-min ? 360px : 600px;
     background: Pal.base;
     default-font-family: "Noto Sans";
@@ -437,6 +466,9 @@ export component AppWindow inherits Window {
     in property <[Tile]> shelf-artists;
     in property <[Tile]> shelf-albums;
     in property <[Tile]> shelf-playlists;
+    in-out property <bool> fold-artists;
+    in-out property <bool> fold-albums;
+    in-out property <bool> fold-playlists;
     in property <[Track]> tracks;
     in property <int> sel-count;
     in property <int> sel-version;
@@ -711,339 +743,354 @@ export component AppWindow inherits Window {
                 }
             }
 
-            HorizontalLayout {
-                // ---------------- sidebar ----------------
-                Rectangle {
-                    width: 220px;
-                    background: Pal.panel;
-                    Rectangle { x: parent.width - 1px; width: 1px; background: #141414; }
-                    VerticalLayout {
-                        side-flick := Flickable {
-                            vertical-stretch: 1;
-                            min-height: 60px;
-                            max-height: 100000px;
-                            content-height: side-list.preferred-height;
-                            // empty space in the sidebar deselects the songs too
-                            TouchArea { height: max(side-list.preferred-height, side-flick.height); clicked => { root.clear-selection(); } }
-                            side-list := VerticalLayout {
-                                padding-bottom: 8px;
-                                HorizontalLayout { padding-left: 14px; SideHeader { text: "MAIN"; } }
-                                if root.has-search: SideItem {
-                                    text: "Search Results"; icon: @image-url("icons/search.svg");
-                                    selected: root.view-id == "search";
-                                    clicked => { root.select-view("search-results"); }
-                                }
-                                SideItem {
-                                    text: "Play Queue"; icon: @image-url("icons/queue.svg");
-                                    selected: root.view-id == "queue";
-                                    drop-ok: true;
-                                    accepts(d) => { root.payload-kind(d, "queue") > 0 }
-                                    dropped(d) => { root.drop-on-playlist(d, "queue"); }
-                                    clicked => { root.select-view("queue"); }
-                                }
-                                HorizontalLayout { padding-left: 14px; SideHeader { text: "COLLECTION"; } }
-                                SideItem {
-                                    text: "Liked Songs"; icon: @image-url("icons/star.svg");
-                                    selected: root.view-id == "liked";
-                                    playing: root.playing-view-id == "liked";
-                                    drop-ok: true;
-                                    accepts(d) => { root.payload-kind(d, "liked") > 0 }
-                                    dropped(d) => { root.drop-on-playlist(d, "liked"); }
-                                    clicked => { root.select-view("liked"); }
-                                }
-                                Rectangle { height: 17px; Rectangle { y: 8px; height: 1px; background: #262626; } Rectangle { y: 9px; height: 1px; background: #444444; } }
-                                SideItem {
-                                    text: "+ New Playlist";
-                                    drop-ok: true;
-                                    accepts(d) => { root.payload-kind(d, "new") > 0 }
-                                    dropped(d) => { root.drop-on-new(d); }
-                                    clicked => { root.open-dialog("new", ""); }
-                                }
-                                for p in root.playlists: ContextMenuArea {
-                                    height: 24px;
-                                    Menu {
-                                        MenuItem { title: "Play"; activated => { root.select-view(p.id); root.play-view(); } }
-                                        MenuItem { title: "Rename…"; enabled: p.owned; activated => { root.open-dialog("rename", p.id); } }
-                                        MenuItem { title: "Edit Description…"; enabled: p.owned; activated => { root.open-dialog("desc", p.id); } }
-                                        MenuSeparator { }
-                                        MenuItem { title: p.owned ? "Delete Playlist…" : "Remove from Library…"; activated => { root.open-dialog("delete", p.id); } }
+            // sidebar + main area. Their minimum height (search shelves, a wrapped header...) mustn't
+            // push the player bar out of the window: in compact mode (hidden behind the cover) or in a
+            // short window, they're clipped at the bottom instead
+            Rectangle {
+                vertical-stretch: 1;
+                min-height: 0px;
+                clip: true;
+                mid := HorizontalLayout {
+                    // ---------------- sidebar ----------------
+                    Rectangle {
+                        width: 220px;
+                        background: Pal.panel;
+                        Rectangle { x: parent.width - 1px; width: 1px; background: #141414; }
+                        VerticalLayout {
+                            side-flick := Flickable {
+                                vertical-stretch: 1;
+                                min-height: 60px;
+                                max-height: 100000px;
+                                content-height: side-list.preferred-height;
+                                // empty space in the sidebar deselects the songs too
+                                TouchArea { height: max(side-list.preferred-height, side-flick.height); clicked => { root.clear-selection(); } }
+                                side-list := VerticalLayout {
+                                    padding-bottom: 8px;
+                                    HorizontalLayout { padding-left: 14px; SideHeader { text: "MAIN"; } }
+                                    if root.has-search: SideItem {
+                                        text: "Search Results"; icon: @image-url("icons/search.svg");
+                                        selected: root.view-id == "search";
+                                        clicked => { root.select-view("search-results"); }
                                     }
                                     SideItem {
-                                        width: 100%; height: 100%;
-                                        text: p.name;
-                                        selected: root.view-id == p.id;
-                                        playing: root.playing-view-id == p.id;
-                                        drop-ok: p.owned;
-                                        accepts(d) => { root.payload-kind(d, p.id) > 0 }
-                                        dropped(d) => { root.drop-on-playlist(d, p.id); }
-                                        clicked => { root.select-view(p.id); }
+                                        text: "Play Queue"; icon: @image-url("icons/queue.svg");
+                                        selected: root.view-id == "queue";
+                                        drop-ok: true;
+                                        accepts(d) => { root.payload-kind(d, "queue") > 0 }
+                                        dropped(d) => { root.drop-on-playlist(d, "queue"); }
+                                        clicked => { root.select-view("queue"); }
+                                    }
+                                    HorizontalLayout { padding-left: 14px; SideHeader { text: "COLLECTION"; } }
+                                    SideItem {
+                                        text: "Liked Songs"; icon: @image-url("icons/star.svg");
+                                        selected: root.view-id == "liked";
+                                        playing: root.playing-view-id == "liked";
+                                        drop-ok: true;
+                                        accepts(d) => { root.payload-kind(d, "liked") > 0 }
+                                        dropped(d) => { root.drop-on-playlist(d, "liked"); }
+                                        clicked => { root.select-view("liked"); }
+                                    }
+                                    Rectangle { height: 17px; Rectangle { y: 8px; height: 1px; background: #262626; } Rectangle { y: 9px; height: 1px; background: #444444; } }
+                                    SideItem {
+                                        text: "+ New Playlist";
+                                        drop-ok: true;
+                                        accepts(d) => { root.payload-kind(d, "new") > 0 }
+                                        dropped(d) => { root.drop-on-new(d); }
+                                        clicked => { root.open-dialog("new", ""); }
+                                    }
+                                    for p in root.playlists: ContextMenuArea {
+                                        height: 24px;
+                                        Menu {
+                                            MenuItem { title: "Play"; activated => { root.select-view(p.id); root.play-view(); } }
+                                            MenuItem { title: "Rename…"; enabled: p.owned; activated => { root.open-dialog("rename", p.id); } }
+                                            MenuItem { title: "Edit Description…"; enabled: p.owned; activated => { root.open-dialog("desc", p.id); } }
+                                            MenuSeparator { }
+                                            MenuItem { title: p.owned ? "Delete Playlist…" : "Remove from Library…"; activated => { root.open-dialog("delete", p.id); } }
+                                        }
+                                        SideItem {
+                                            width: 100%; height: 100%;
+                                            text: p.name;
+                                            selected: root.view-id == p.id;
+                                            playing: root.playing-view-id == p.id;
+                                            drop-ok: p.owned;
+                                            accepts(d) => { root.payload-kind(d, p.id) > 0 }
+                                            dropped(d) => { root.drop-on-playlist(d, p.id); }
+                                            clicked => { root.select-view(p.id); }
+                                        }
                                     }
                                 }
                             }
-                        }
-                        // ----- Spotify attribution bar: always shown with a song; the cover below it can move into the player bar -----
-                        if root.has-track: Rectangle {
-                            height: 30px;
-                            background: @linear-gradient(180deg, #2e2e2e 0%, #232323 100%);
-                            Rectangle { y: 0; height: 1px; background: #111111; }
-                            Rectangle { y: 1px; height: 1px; background: #ffffff10; }
-                            HorizontalLayout {
-                                padding-left: 10px; padding-right: 5px; spacing: 4px;
-                                SpotifyLink { logo: root.spotify-logo; logo-h: 21px; show-label: false; clicked => { root.open-spotify-now(); } }
-                                Rectangle { horizontal-stretch: 1; }
-                                // the view buttons live in the title bar row; here only without one
-                                if !root.has-row: Divider { }
-                                if !root.has-row: VerticalLayout {
-                                    alignment: center;
-                                    HorizontalLayout {
-                                        spacing: 2px;
+                            // ----- Spotify attribution bar: always shown with a song; the cover below it can move into the player bar -----
+                            if root.has-track: Rectangle {
+                                height: 30px;
+                                background: @linear-gradient(180deg, #2e2e2e 0%, #232323 100%);
+                                Rectangle { y: 0; height: 1px; background: #111111; }
+                                Rectangle { y: 1px; height: 1px; background: #ffffff10; }
+                                HorizontalLayout {
+                                    padding-left: 10px; padding-right: 5px; spacing: 4px;
+                                    SpotifyLink { logo: root.spotify-logo; logo-h: 21px; show-label: false; clicked => { root.open-spotify-now(); } }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    // with the title bar row, only the cover's minimise / un-minimise lives here
+                                    if root.has-row: VerticalLayout {
+                                        alignment: center;
                                         if root.art-mode == ArtMode.sidebar: Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/tobar.svg"); icon-size: 12px; clicked => { root.set-art-mode(ArtMode.mini); } }
                                         if root.art-mode != ArtMode.sidebar: Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/tosidebar.svg"); icon-size: 12px; clicked => { root.set-art-mode(ArtMode.sidebar); } }
-                                        Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/fullscreen.svg"); icon-size: 12px; clicked => { root.set-art-mode(ArtMode.full); } }
-                                        Bevel { horizontal-stretch: 0; height: 20px; pad: 7px; text: "compact"; font-size: 11px; on: root.compact; clicked => { root.toggle-compact(); } }
+                                    }
+                                    // the view buttons live in the title bar row; here only without one
+                                    if !root.has-row: Divider { }
+                                    if !root.has-row: VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 2px;
+                                            if root.art-mode == ArtMode.sidebar: Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/tobar.svg"); icon-size: 12px; clicked => { root.set-art-mode(ArtMode.mini); } }
+                                            if root.art-mode != ArtMode.sidebar: Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/tosidebar.svg"); icon-size: 12px; clicked => { root.set-art-mode(ArtMode.sidebar); } }
+                                            Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/fullscreen.svg"); icon-size: 12px; clicked => { root.set-art-mode(ArtMode.full); } }
+                                            Bevel { horizontal-stretch: 0; height: 20px; pad: 7px; text: "compact"; font-size: 11px; on: root.compact; clicked => { root.toggle-compact(); } }
+                                        }
                                     }
                                 }
                             }
-                        }
-                        // ----- cover docked at the bottom of the sidebar; slides down behind the bar when minimized -----
-                        side-dock := Rectangle {
-                            property <float> open: root.art-mode == ArtMode.sidebar && root.has-track ? 1 : 0;
-                            animate open { duration: 440ms; easing: cubic-bezier(0.35, 0.0, 0.2, 1.0); }
-                            height: 220px * self.open;
-                            clip: true;
-                            Rectangle {
-                            y: 0; height: 220px;
-                            opacity: root.morphing ? 0 : 1;
-                            Rectangle {
-                                y: 0; width: 220px; height: 220px; clip: true;
-                                background: #1c1c1c;
-                                // previous / current / next slide sideways when the track changes
-                                Cover { x: (-1 - root.slide) * 220px; width: 220px; height: 220px; border-radius: 4px; source: root.prev-cover; tint: root.tint; }
-                                Cover { x: (0 - root.slide) * 220px; width: 220px; height: 220px; border-radius: 4px; source: root.now-cover; tint: root.tint; }
-                                Cover { x: (1 - root.slide) * 220px; width: 220px; height: 220px; border-radius: 4px; source: root.next-cover; tint: root.tint; }
-                                TouchArea { double-clicked => { root.set-art-mode(ArtMode.full); } }
-                            }
+                            // ----- cover docked at the bottom of the sidebar; slides down behind the bar when minimized -----
+                            side-dock := Rectangle {
+                                property <float> open: root.art-mode == ArtMode.sidebar && root.has-track ? 1 : 0;
+                                animate open { duration: 440ms; easing: cubic-bezier(0.35, 0.0, 0.2, 1.0); }
+                                height: 220px * self.open;
+                                clip: true;
+                                Rectangle {
+                                y: 0; height: 220px;
+                                opacity: root.morphing ? 0 : 1;
+                                Rectangle {
+                                    y: 0; width: 220px; height: 220px; clip: true;
+                                    background: #1c1c1c;
+                                    // previous / current / next slide sideways when the track changes
+                                    Cover { x: (-1 - root.slide) * 220px; width: 220px; height: 220px; border-radius: 4px; source: root.prev-cover; tint: root.tint; }
+                                    Cover { x: (0 - root.slide) * 220px; width: 220px; height: 220px; border-radius: 4px; source: root.now-cover; tint: root.tint; }
+                                    Cover { x: (1 - root.slide) * 220px; width: 220px; height: 220px; border-radius: 4px; source: root.next-cover; tint: root.tint; }
+                                    TouchArea { double-clicked => { root.set-art-mode(ArtMode.full); } }
+                                }
+                                }
                             }
                         }
                     }
-                }
-
-                // ---------------- main area ----------------
-                main := Rectangle {
-                    background: Pal.base;
-                    VerticalLayout {
-                        // search results: albums and playlists
-                        if root.view-kind == "search": Rectangle {
-                            vertical-stretch: 0;
-                            height: self.preferred-height;
-                            background: @linear-gradient(180deg, #3b3b3b 0%, #2c2c2c 100%);
-                            Rectangle { y: parent.height - 1px; height: 1px; background: #111111; }
-                            VerticalLayout {
-                                padding-left: 12px; padding-right: 16px; padding-top: 12px; padding-bottom: 8px;
-                                spacing: 8px;
-                                Text { text: "Results for “" + root.search-query + "”"; color: #ffffff; font-size: 20px; font-weight: 700; overflow: elide; }
-                                if root.shelf-artists.length > 0: Shelf { title: "Artists"; tiles: root.shelf-artists; open(k, id) => { root.open-item(k, id); } }
-                                if root.shelf-albums.length > 0: Shelf { title: "Albums"; tiles: root.shelf-albums; open(k, id) => { root.open-item(k, id); } }
-                                if root.shelf-playlists.length > 0: Shelf { title: "Playlists"; tiles: root.shelf-playlists; open(k, id) => { root.open-item(k, id); } }
-                                if root.view-loading && root.shelf-albums.length == 0 && root.shelf-artists.length == 0: Text { text: "Searching…"; color: #8d8d8d; font-size: 12px; }
-                                Text { text: "Songs"; color: #b5b5b5; font-size: 12px; font-weight: 700; }
+    
+                    // ---------------- main area ----------------
+                    main := Rectangle {
+                        background: Pal.base;
+                        VerticalLayout {
+                            // search results: albums and playlists
+                            if root.view-kind == "search": Rectangle {
+                                vertical-stretch: 0;
+                                height: self.preferred-height;
+                                background: @linear-gradient(180deg, #3b3b3b 0%, #2c2c2c 100%);
+                                Rectangle { y: parent.height - 1px; height: 1px; background: #111111; }
+                                VerticalLayout {
+                                    padding-left: 12px; padding-right: 16px; padding-top: 12px; padding-bottom: 8px;
+                                    spacing: 8px;
+                                    Text { text: "Results for “" + root.search-query + "”"; color: #ffffff; font-size: 20px; font-weight: 700; overflow: elide; }
+                                    // each row folds away with the arrow by its title; that stays for this session
+                                    if root.shelf-artists.length > 0: Shelf { title: "Artists"; tiles: root.shelf-artists; collapsible: true; collapsed <=> root.fold-artists; open(k, id) => { root.open-item(k, id); } }
+                                    if root.shelf-albums.length > 0: Shelf { title: "Albums"; tiles: root.shelf-albums; collapsible: true; collapsed <=> root.fold-albums; open(k, id) => { root.open-item(k, id); } }
+                                    if root.shelf-playlists.length > 0: Shelf { title: "Playlists"; tiles: root.shelf-playlists; collapsible: true; collapsed <=> root.fold-playlists; open(k, id) => { root.open-item(k, id); } }
+                                    if root.view-loading && root.shelf-albums.length == 0 && root.shelf-artists.length == 0: Text { text: "Searching…"; color: #8d8d8d; font-size: 12px; }
+                                    Text { text: "Songs"; color: #b5b5b5; font-size: 12px; font-weight: 700; }
+                                }
                             }
-                        }
-                        // header
-                        if root.view-kind != "search": Rectangle {
-                            height: 148px;
-                            background: @linear-gradient(180deg, #3b3b3b 0%, #2c2c2c 100%);
-                            Rectangle { y: parent.height - 1px; height: 1px; background: #111111; }
-                            HorizontalLayout {
-                                padding-top: 14px; padding-bottom: 14px; padding-left: 12px; padding-right: 16px; spacing: 16px;
-                                Cover {
-                                    width: 120px; height: 120px;
-                                    source: root.view-cover; tint: #444444;
-                                    border-radius: 4px;
-                                    drop-shadow-blur: 6px; drop-shadow-color: #00000099;
-                                    // your own playlist: hover to choose a new picture from this computer
-                                    if root.view-editable && root.view-is-playlist: Rectangle {
+                            // header
+                            if root.view-kind != "search": Rectangle {
+                                height: 148px;
+                                background: @linear-gradient(180deg, #3b3b3b 0%, #2c2c2c 100%);
+                                Rectangle { y: parent.height - 1px; height: 1px; background: #111111; }
+                                HorizontalLayout {
+                                    padding-top: 14px; padding-bottom: 14px; padding-left: 12px; padding-right: 16px; spacing: 16px;
+                                    Cover {
+                                        width: 120px; height: 120px;
+                                        source: root.view-cover; tint: #444444;
                                         border-radius: 4px;
-                                        background: cover-ta.has-hover ? #000000a8 : transparent;
-                                        animate background { duration: 120ms; }
-                                        VerticalLayout {
-                                            alignment: center; spacing: 6px;
-                                            opacity: cover-ta.has-hover ? 1 : 0;
-                                            animate opacity { duration: 120ms; }
-                                            Image { source: @image-url("icons/edit.svg"); width: 20px; height: 20px; colorize: #ffffff; x: (parent.width - self.width) / 2; }
-                                            Text { text: "Choose Picture…"; color: #ffffff; font-size: 12px; horizontal-alignment: center; }
+                                        drop-shadow-blur: 6px; drop-shadow-color: #00000099;
+                                        // your own playlist: hover to choose a new picture from this computer
+                                        if root.view-editable && root.view-is-playlist: Rectangle {
+                                            border-radius: 4px;
+                                            background: cover-ta.has-hover ? #000000a8 : transparent;
+                                            animate background { duration: 120ms; }
+                                            VerticalLayout {
+                                                alignment: center; spacing: 6px;
+                                                opacity: cover-ta.has-hover ? 1 : 0;
+                                                animate opacity { duration: 120ms; }
+                                                Image { source: @image-url("icons/edit.svg"); width: 20px; height: 20px; colorize: #ffffff; x: (parent.width - self.width) / 2; }
+                                                Text { text: "Choose Picture…"; color: #ffffff; font-size: 12px; horizontal-alignment: center; }
+                                            }
+                                            cover-ta := TouchArea { mouse-cursor: pointer; clicked => { root.choose-cover(); } }
+                                        } drop-shadow-offset-y: 2px;
+                                    }
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: root.view-title; color: #ffffff; font-size: 26px; font-weight: 700; overflow: elide; }
+                                        Text { text: root.view-sub; color: Pal.dim; font-size: Pal.font; overflow: elide; }
+                                        Text { text: root.view-desc; color: Pal.faint; font-size: 12px; overflow: elide; }
+                                        Rectangle { vertical-stretch: 1; }
+                                        HorizontalLayout {
+                                            spacing: 6px; alignment: start;
+                                            Bevel { text: "Play"; icon: @image-url("icons/play.svg"); icon-size: 10px; enabled: root.tracks.length > 0 || root.view-context-only; clicked => { root.play-view(); } }
+                                            if root.view-id == "queue": Bevel { text: "Clear Queue"; enabled: root.tracks.length > 1; clicked => { root.clear-queue(); } }
+                                            if root.view-editable: Bevel { text: "Rename…"; icon: @image-url("icons/edit.svg"); clicked => { root.open-dialog("rename", root.view-id); } }
+                                            if root.view-editable: Bevel { text: "Description…"; clicked => { root.open-dialog("desc", root.view-id); } }
+                                            if root.view-is-playlist && root.view-editable: Bevel { text: "Delete…"; icon: @image-url("icons/trash.svg"); clicked => { root.open-dialog("delete", root.view-id); } }
+                                            if root.view-can-save: Bevel {
+                                                text: root.view-saved ? "In Your Library" : "Add to Library";
+                                                icon: root.view-saved ? @image-url("icons/star.svg") : @image-url("icons/plus.svg");
+                                                icon-color: root.view-saved ? #f5c518 : Pal.text;
+                                                on: root.view-saved;
+                                                clicked => { root.toggle-saved(); }
+                                            }
                                         }
-                                        cover-ta := TouchArea { mouse-cursor: pointer; clicked => { root.choose-cover(); } }
-                                    } drop-shadow-offset-y: 2px;
-                                }
-                                VerticalLayout {
-                                    spacing: 2px;
-                                    Text { text: root.view-title; color: #ffffff; font-size: 26px; font-weight: 700; overflow: elide; }
-                                    Text { text: root.view-sub; color: Pal.dim; font-size: Pal.font; overflow: elide; }
-                                    Text { text: root.view-desc; color: Pal.faint; font-size: 12px; overflow: elide; }
-                                    Rectangle { vertical-stretch: 1; }
-                                    HorizontalLayout {
-                                        spacing: 6px; alignment: start;
-                                        Bevel { text: "Play"; icon: @image-url("icons/play.svg"); icon-size: 10px; enabled: root.tracks.length > 0 || root.view-context-only; clicked => { root.play-view(); } }
-                                        if root.view-id == "queue": Bevel { text: "Clear Queue"; enabled: root.tracks.length > 1; clicked => { root.clear-queue(); } }
-                                        if root.view-editable: Bevel { text: "Rename…"; icon: @image-url("icons/edit.svg"); clicked => { root.open-dialog("rename", root.view-id); } }
-                                        if root.view-editable: Bevel { text: "Description…"; clicked => { root.open-dialog("desc", root.view-id); } }
-                                        if root.view-is-playlist && root.view-editable: Bevel { text: "Delete…"; icon: @image-url("icons/trash.svg"); clicked => { root.open-dialog("delete", root.view-id); } }
-                                        if root.view-can-save: Bevel {
-                                            text: root.view-saved ? "In Your Library" : "Add to Library";
-                                            icon: root.view-saved ? @image-url("icons/star.svg") : @image-url("icons/plus.svg");
-                                            icon-color: root.view-saved ? #f5c518 : Pal.text;
-                                            on: root.view-saved;
-                                            clicked => { root.toggle-saved(); }
+                                    }
+                                    VerticalLayout {
+                                        alignment: end; spacing: 6px;
+                                        if root.view-kind != "queue" && root.view-kind != "search" && root.view-id != "": HorizontalLayout {
+                                            alignment: end;
+                                            SpotifyLink { logo: root.spotify-logo; logo-h: 22px; clicked => { root.open-spotify-view(); } }
                                         }
+                                        Rectangle { vertical-stretch: 1; }
+                                        if root.view-editable: HorizontalLayout {
+                                            spacing: 8px; alignment: end;
+                                            Text { text: "Public"; color: Pal.dim; vertical-alignment: center; font-size: Pal.font; }
+                                            LedToggle { width: 34px; height: 30px; lit: root.view-public; icon: @image-url("icons/note.svg"); icon-size: 11px; clicked => { root.toggle-public(); } }
+                                        }
+                                        Text { text: root.view-summary; color: Pal.faint; font-size: 12px; horizontal-alignment: right; }
                                     }
                                 }
+                            }
+                            // an artist's albums and singles
+                            if root.view-kind == "artist" && root.shelf-albums.length > 0: Rectangle {
+                                vertical-stretch: 0;
+                                height: self.preferred-height;
+                                background: #2c2c2c;
+                                Rectangle { y: parent.height - 1px; height: 1px; background: #111111; }
                                 VerticalLayout {
-                                    alignment: end; spacing: 6px;
-                                    if root.view-kind != "queue" && root.view-kind != "search" && root.view-id != "": HorizontalLayout {
-                                        alignment: end;
-                                        SpotifyLink { logo: root.spotify-logo; logo-h: 22px; clicked => { root.open-spotify-view(); } }
+                                    padding-left: 12px; padding-right: 16px; padding-top: 8px; padding-bottom: 6px;
+                                    Shelf { title: "Albums and Singles"; tiles: root.shelf-albums; open(k, id) => { root.open-item(k, id); } }
+                                }
+                            }
+                            // selection toolbar
+                            Rectangle {
+                                height: 32px;
+                                background: #2f2f2f;
+                                Rectangle { y: parent.height - 1px; height: 1px; background: #1a1a1a; }
+                                HorizontalLayout {
+                                    padding-left: 12px; padding-right: 16px; spacing: 6px; alignment: start;
+                                    VerticalLayout { alignment: center;
+                                        Bevel { text: "Add to Playlist…"; icon: @image-url("icons/plus.svg"); enabled: root.sel-count > 0; clicked => { root.open-dialog("add", ""); } }
                                     }
-                                    Rectangle { vertical-stretch: 1; }
-                                    if root.view-editable: HorizontalLayout {
-                                        spacing: 8px; alignment: end;
-                                        Text { text: "Public"; color: Pal.dim; vertical-alignment: center; font-size: Pal.font; }
-                                        LedToggle { width: 34px; height: 30px; lit: root.view-public; icon: @image-url("icons/note.svg"); icon-size: 11px; clicked => { root.toggle-public(); } }
+                                    if root.view-editable || root.view-id == "queue": VerticalLayout { alignment: center;
+                                        Bevel { text: "Remove"; icon: @image-url("icons/minus.svg"); enabled: root.sel-count > 0; clicked => { root.remove-selected(); } }
                                     }
-                                    Text { text: root.view-summary; color: Pal.faint; font-size: 12px; horizontal-alignment: right; }
+                                    if root.view-editable: VerticalLayout { alignment: center;
+                                        Bevel { width: 28px; pad: 0px; icon: @image-url("icons/up.svg"); enabled: root.sel-count > 0; clicked => { root.move-selected(-1); } }
+                                    }
+                                    if root.view-editable: VerticalLayout { alignment: center;
+                                        Bevel { width: 28px; pad: 0px; icon: @image-url("icons/down.svg"); enabled: root.sel-count > 0; clicked => { root.move-selected(1); } }
+                                    }
+                                    Text {
+                                        text: root.sel-count == 0 ? (root.view-editable ? "Drag songs to reorder, or onto a playlist in the sidebar." : "Drag songs onto a playlist in the sidebar to add them.")
+                                            : root.sel-count == 1 ? "1 song selected" : root.sel-count + " songs selected";
+                                        color: #7d7d7d; font-size: 12px; vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            // column header
+                            Rectangle {
+                                height: 22px;
+                                background: @linear-gradient(180deg, #444444 0%, #363636 100%);
+                                Rectangle { y: parent.height - 1px; height: 1px; background: #111111; }
+                                HorizontalLayout {
+                                    width: root.table-w;
+                                    x: 0;
+                                    padding-left: 12px; padding-right: 16px;
+                                    spacing: 12px;
+                                    Rectangle { width: 12px;
+                                        Image { source: @image-url("icons/star.svg"); width: 11px; height: 11px; x: -1px; y: (parent.height - 11px) / 2; colorize: #8a8a8a; }
+                                    }
+                                    SortHead { width: root.w-title; text: "Track"; sort-key: "title"; current: root.sort-col; desc: root.sort-desc; enabled: root.view-id != "queue"; clicked(c) => { root.sort-by(c); } }
+                                    SortHead { width: root.w-artist; text: "Artist"; sort-key: "artist"; current: root.sort-col; desc: root.sort-desc; enabled: root.view-id != "queue"; clicked(c) => { root.sort-by(c); } }
+                                    SortHead { width: 52px; text: "Time"; sort-key: "time"; current: root.sort-col; desc: root.sort-desc; enabled: root.view-id != "queue"; clicked(c) => { root.sort-by(c); } }
+                                    SortHead { width: root.w-album; text: "Album"; sort-key: "album"; current: root.sort-col; desc: root.sort-desc; enabled: root.view-id != "queue"; clicked(c) => { root.sort-by(c); } }
+                                    SortHead { horizontal-stretch: 1; text: "Added"; sort-key: "added"; current: root.sort-col; desc: root.sort-desc; enabled: root.view-id != "queue"; clicked(c) => { root.sort-by(c); } }
+                                }
+                            }
+                            Rectangle {
+                                vertical-stretch: 1;
+                                list := ListView {
+                                    // fetch the next chunk once you've scrolled past the middle of what's loaded
+                                    property <bool> want-more: root.view-more && !root.view-loading
+                                        && (-self.content-y + self.visible-height > root.tracks.length * 24px * 0.5);   // rows are 24px
+                                    changed want-more => {
+                                        if self.want-more { root.load-more(); }
+                                    }
+                                    for t[i] in root.tracks: TrackRow {
+                                        t: t; idx: i;
+                                        editable: root.view-editable;
+                                        w-title: root.w-title; w-artist: root.w-artist; w-album: root.w-album;
+                                        payload: root.drag-payload(i, root.sel-version);
+                                        accepts(d) => { root.payload-kind(d, "row:" + root.view-id) }
+                                        dropped(d) => { root.drop-on-row(d, i); }
+                                        select(c, s) => { keys.focus(); root.row-select(i, c, s); }
+                                        play => { root.row-play(i); }
+                                        star => { root.row-star(i); }
+                                        menu-play => { root.row-play(i); }
+                                        menu-add => { root.open-dialog("add", ""); }
+                                        menu-remove => { root.remove-selected(); }
+                                        menu-album => { root.go-album(i); }
+                                        menu-artist => { root.go-artist(i); }
+                                        menu-spotify => { root.open-spotify-row(i); }
+                                        menu-queue(next) => { root.queue-selected(next); }
+                                        menu-select => { root.row-menu-select(i); }
+                                        in-queue: root.view-id == "queue" && i > 0;
+                                    }
+                                }
+                                if root.view-loading && root.tracks.length > 0: Text {
+                                    y: parent.height - 24px; x: parent.width - self.width - 14px; height: 20px;
+                                    text: "Loading more…"; color: #8d8d8d; font-size: 11px;
+                                }
+                                // empty space below the last song deselects
+                                TouchArea {
+                                    y: min(parent.height, root.tracks.length * 24px);
+                                    height: max(0px, parent.height - self.y);
+                                    clicked => { root.clear-selection(); }
+                                }
+                                // empty-space drop target: append at the end
+                                if root.view-editable: Rectangle {
+                                    y: min(parent.height, root.tracks.length * 24px);
+                                    height: max(0px, parent.height - self.y);
+                                    end-drop := DropArea {
+                                        can-drop(e) => { root.payload-kind(e.data, "row:" + root.view-id) == 2 ? DragAction.move : root.payload-kind(e.data, "row:" + root.view-id) == 1 ? DragAction.copy : DragAction.none }
+                                        dropped(e) => { root.drop-on-row(e.data, root.tracks.length); e.proposed-action }
+                                    }
+                                    if end-drop.has-drag: Rectangle { y: 0; height: 2px; background: Pal.green; }
+                                }
+                                if root.tracks.length == 0: Text {
+                                    text: root.view-loading ? "Loading…"
+                                        : root.view-context-only ? "Spotify only lets apps list the songs of playlists you own.\nPress Play to play the whole playlist."
+                                        : root.view-id == "queue" ? "Nothing queued. Play a playlist to fill the queue."
+                                        : root.view-kind == "search" ? "No songs found."
+                                        : root.view-id == "" ? "" : "No songs here yet. Drag songs onto this playlist in the sidebar.";
+                                    color: #7d7d7d; font-size: Pal.font;
+                                    horizontal-alignment: center; vertical-alignment: center;
                                 }
                             }
                         }
-                        // an artist's albums and singles
-                        if root.view-kind == "artist" && root.shelf-albums.length > 0: Rectangle {
-                            vertical-stretch: 0;
-                            height: self.preferred-height;
-                            background: #2c2c2c;
-                            Rectangle { y: parent.height - 1px; height: 1px; background: #111111; }
-                            VerticalLayout {
-                                padding-left: 12px; padding-right: 16px; padding-top: 8px; padding-bottom: 6px;
-                                Shelf { title: "Albums and Singles"; tiles: root.shelf-albums; open(k, id) => { root.open-item(k, id); } }
-                            }
+                        if root.status != "": Rectangle {
+                            opacity: 0;
+                            animate opacity { duration: 200ms; }
+                            property <length> rise: 10px;
+                            animate rise { duration: 260ms; easing: cubic-bezier(0.2, 0.7, 0.2, 1.0); }
+                            init => { self.opacity = 1; self.rise = 0px; }
+                            x: parent.width - self.width - 16px; y: parent.height - self.height - 14px + self.rise;
+                            width: status-text.preferred-width + 24px; height: 28px;
+                            border-radius: 4px; border-width: 1px; border-color: #111111;
+                            background: @linear-gradient(180deg, #505050 0%, #3a3a3a 100%);
+                            drop-shadow-blur: 8px; drop-shadow-color: #000000a0;
+                            status-text := Text { text: root.status; color: #f0f0f0; font-size: 12px; vertical-alignment: center; }
                         }
-                        // selection toolbar
-                        Rectangle {
-                            height: 32px;
-                            background: #2f2f2f;
-                            Rectangle { y: parent.height - 1px; height: 1px; background: #1a1a1a; }
-                            HorizontalLayout {
-                                padding-left: 12px; padding-right: 16px; spacing: 6px; alignment: start;
-                                VerticalLayout { alignment: center;
-                                    Bevel { text: "Add to Playlist…"; icon: @image-url("icons/plus.svg"); enabled: root.sel-count > 0; clicked => { root.open-dialog("add", ""); } }
-                                }
-                                if root.view-editable || root.view-id == "queue": VerticalLayout { alignment: center;
-                                    Bevel { text: "Remove"; icon: @image-url("icons/minus.svg"); enabled: root.sel-count > 0; clicked => { root.remove-selected(); } }
-                                }
-                                if root.view-editable: VerticalLayout { alignment: center;
-                                    Bevel { width: 28px; pad: 0px; icon: @image-url("icons/up.svg"); enabled: root.sel-count > 0; clicked => { root.move-selected(-1); } }
-                                }
-                                if root.view-editable: VerticalLayout { alignment: center;
-                                    Bevel { width: 28px; pad: 0px; icon: @image-url("icons/down.svg"); enabled: root.sel-count > 0; clicked => { root.move-selected(1); } }
-                                }
-                                Text {
-                                    text: root.sel-count == 0 ? (root.view-editable ? "Drag songs to reorder, or onto a playlist in the sidebar." : "Drag songs onto a playlist in the sidebar to add them.")
-                                        : root.sel-count == 1 ? "1 song selected" : root.sel-count + " songs selected";
-                                    color: #7d7d7d; font-size: 12px; vertical-alignment: center;
-                                }
-                            }
-                        }
-                        // column header
-                        Rectangle {
-                            height: 22px;
-                            background: @linear-gradient(180deg, #444444 0%, #363636 100%);
-                            Rectangle { y: parent.height - 1px; height: 1px; background: #111111; }
-                            HorizontalLayout {
-                                width: root.table-w;
-                                x: 0;
-                                padding-left: 12px; padding-right: 16px;
-                                spacing: 12px;
-                                Rectangle { width: 12px;
-                                    Image { source: @image-url("icons/star.svg"); width: 11px; height: 11px; x: -1px; y: (parent.height - 11px) / 2; colorize: #8a8a8a; }
-                                }
-                                SortHead { width: root.w-title; text: "Track"; sort-key: "title"; current: root.sort-col; desc: root.sort-desc; enabled: root.view-id != "queue"; clicked(c) => { root.sort-by(c); } }
-                                SortHead { width: root.w-artist; text: "Artist"; sort-key: "artist"; current: root.sort-col; desc: root.sort-desc; enabled: root.view-id != "queue"; clicked(c) => { root.sort-by(c); } }
-                                SortHead { width: 52px; text: "Time"; sort-key: "time"; current: root.sort-col; desc: root.sort-desc; enabled: root.view-id != "queue"; clicked(c) => { root.sort-by(c); } }
-                                SortHead { width: root.w-album; text: "Album"; sort-key: "album"; current: root.sort-col; desc: root.sort-desc; enabled: root.view-id != "queue"; clicked(c) => { root.sort-by(c); } }
-                                SortHead { horizontal-stretch: 1; text: "Added"; sort-key: "added"; current: root.sort-col; desc: root.sort-desc; enabled: root.view-id != "queue"; clicked(c) => { root.sort-by(c); } }
-                            }
-                        }
-                        Rectangle {
-                            vertical-stretch: 1;
-                            list := ListView {
-                                // fetch the next chunk once you've scrolled past the middle of what's loaded
-                                property <bool> want-more: root.view-more && !root.view-loading
-                                    && (-self.content-y + self.visible-height > root.tracks.length * 24px * 0.5);   // rows are 24px
-                                changed want-more => {
-                                    if self.want-more { root.load-more(); }
-                                }
-                                for t[i] in root.tracks: TrackRow {
-                                    t: t; idx: i;
-                                    editable: root.view-editable;
-                                    w-title: root.w-title; w-artist: root.w-artist; w-album: root.w-album;
-                                    payload: root.drag-payload(i, root.sel-version);
-                                    accepts(d) => { root.payload-kind(d, "row:" + root.view-id) }
-                                    dropped(d) => { root.drop-on-row(d, i); }
-                                    select(c, s) => { keys.focus(); root.row-select(i, c, s); }
-                                    play => { root.row-play(i); }
-                                    star => { root.row-star(i); }
-                                    menu-play => { root.row-play(i); }
-                                    menu-add => { root.open-dialog("add", ""); }
-                                    menu-remove => { root.remove-selected(); }
-                                    menu-album => { root.go-album(i); }
-                                    menu-artist => { root.go-artist(i); }
-                                    menu-spotify => { root.open-spotify-row(i); }
-                                    menu-queue(next) => { root.queue-selected(next); }
-                                    menu-select => { root.row-menu-select(i); }
-                                    in-queue: root.view-id == "queue" && i > 0;
-                                }
-                            }
-                            if root.view-loading && root.tracks.length > 0: Text {
-                                y: parent.height - 24px; x: parent.width - self.width - 14px; height: 20px;
-                                text: "Loading more…"; color: #8d8d8d; font-size: 11px;
-                            }
-                            // empty space below the last song deselects
-                            TouchArea {
-                                y: min(parent.height, root.tracks.length * 24px);
-                                height: max(0px, parent.height - self.y);
-                                clicked => { root.clear-selection(); }
-                            }
-                            // empty-space drop target: append at the end
-                            if root.view-editable: Rectangle {
-                                y: min(parent.height, root.tracks.length * 24px);
-                                height: max(0px, parent.height - self.y);
-                                end-drop := DropArea {
-                                    can-drop(e) => { root.payload-kind(e.data, "row:" + root.view-id) == 2 ? DragAction.move : root.payload-kind(e.data, "row:" + root.view-id) == 1 ? DragAction.copy : DragAction.none }
-                                    dropped(e) => { root.drop-on-row(e.data, root.tracks.length); e.proposed-action }
-                                }
-                                if end-drop.has-drag: Rectangle { y: 0; height: 2px; background: Pal.green; }
-                            }
-                            if root.tracks.length == 0: Text {
-                                text: root.view-loading ? "Loading…"
-                                    : root.view-context-only ? "Spotify only lets apps list the songs of playlists you own.\nPress Play to play the whole playlist."
-                                    : root.view-id == "queue" ? "Nothing queued. Play a playlist to fill the queue."
-                                    : root.view-kind == "search" ? "No songs found."
-                                    : root.view-id == "" ? "" : "No songs here yet. Drag songs onto this playlist in the sidebar.";
-                                color: #7d7d7d; font-size: Pal.font;
-                                horizontal-alignment: center; vertical-alignment: center;
-                            }
-                        }
-                    }
-                    if root.status != "": Rectangle {
-                        opacity: 0;
-                        animate opacity { duration: 200ms; }
-                        property <length> rise: 10px;
-                        animate rise { duration: 260ms; easing: cubic-bezier(0.2, 0.7, 0.2, 1.0); }
-                        init => { self.opacity = 1; self.rise = 0px; }
-                        x: parent.width - self.width - 16px; y: parent.height - self.height - 14px + self.rise;
-                        width: status-text.preferred-width + 24px; height: 28px;
-                        border-radius: 4px; border-width: 1px; border-color: #111111;
-                        background: @linear-gradient(180deg, #505050 0%, #3a3a3a 100%);
-                        drop-shadow-blur: 8px; drop-shadow-color: #000000a0;
-                        status-text := Text { text: root.status; color: #f0f0f0; font-size: 12px; vertical-alignment: center; }
                     }
                 }
             }
@@ -1428,8 +1475,8 @@ export component AppWindow inherits Window {
                         : root.dlg-kind == "soloist" ? "Play on this computer"
                         : root.dlg-kind == "update" ? "Glovebox " + root.update-version + " is available"
                         : root.dlg-kind == "clientid" ? "Spotify Client ID"
-                        : "About Glovebox";
-                    color: #ffffff; font-size: 16px; font-weight: 700;
+                        : "About Glovebox " + root.update-current;
+                        color: #ffffff; font-size: 16px; font-weight: 700;
                 }
                 if root.dlg-kind == "new": HorizontalLayout {
                     spacing: 12px;
@@ -1833,8 +1880,7 @@ export component AppWindow inherits Window {
                     alignment: center; padding-left: 2px; padding-right: 2px;
                     HorizontalLayout {
                         spacing: 2px;
-                        if !root.compact && root.art-mode == ArtMode.sidebar: Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/tobar.svg"); icon-size: 12px; enabled: root.has-track; clicked => { root.set-art-mode(ArtMode.mini); } }
-                        if !root.compact && root.art-mode != ArtMode.sidebar: Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/tosidebar.svg"); icon-size: 12px; enabled: root.has-track; clicked => { root.set-art-mode(ArtMode.sidebar); } }
+                        // minimise sits next to the cover (attribution bar), un-minimise on the small cover
                         Bevel { width: 22px; height: 20px; pad: 0px; icon: @image-url("icons/fullscreen.svg"); icon-size: 12px; enabled: root.has-track; clicked => { root.set-art-mode(ArtMode.full); } }
                         Bevel { horizontal-stretch: 0; height: 20px; pad: 7px; text: "compact"; font-size: 11px; on: root.compact; clicked => { root.toggle-compact(); } }
                     }

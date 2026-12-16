@@ -27,9 +27,14 @@ Linux .deb.
 
 ## Where we are (handoff, 2026-12-15)
 
-- **Released:** 0.6.9 is committed and pushed to `main` (2026-12-15); the owner creates the
+- **Released:** 0.6.10 is committed and pushed to `main` (2026-12-16); the owner creates the
   release/tag in GitHub's UI (this environment can't create tags or releases). Repo is public.
   Next version: wait for his say-so; ask before committing.
+- **0.6.10:** tall views no longer push the player bar out of the window (compact mode and short
+  windows); window minimum width 940 (the playlist header's right column was cut at 900);
+  minimise / un-minimise both in the Spotify bar by the cover; search rows (Artists, Albums,
+  Playlists) fold with an arrow by their title (`Shelf.collapsible`, `fold-*`, session only);
+  About shows Glovebox's version.
 - **0.6.9** holds:
   - LED toggles: LED bottom-left, no "stays pressed"; SOURCE key pulses a green LED when another
     device plays; wi-fi "streaming waves" before the clock; the display's text runs up to the
@@ -91,13 +96,17 @@ Linux .deb.
 - **Title bar row (all systems):** Glovebox draws its own top row (`has-row`, `row-h`).
   - Windows/Linux (`custom-frame`): the window is frameless (`no-frame`,
     `resize-border-width`); one 30 px row: app icon, File/Edit/View/Playback/Help, then on the
-    right `Divider` | the cover's view buttons (to bar / to sidebar, full screen, compact) |
+    right `Divider` | the view buttons (full screen, compact) |
     `Divider` | minimise / maximise / close (close turns red on hover).
   - macOS (`mac-titlebar`): a transparent system title bar with full-size content
     (`BackendSelector` + winit attributes hook, macOS only); our 28 px row sits under it with the
     view buttons on the right, the traffic lights stay native on the left, the menus stay in the
     global menu bar. Can't be run in the cloud workspace: `GLOVEBOX_TEST_MAC_ROW=1` shows the
     macOS row's layout on Linux (plus Slint's in-window menu bar, which macOS doesn't have).
+  - The cover's minimise / un-minimise button is **not** in the row (owner's choice): it sits in
+    the "Spotify" attribution bar above the sidebar cover (to-bar while docked, to-sidebar while
+    minimised). A hover overlay on the bar's small cover was tried and reverted: no overlays on
+    the art. Clicking the small cover opens full screen.
   - Compact mode adds Spotify's logo to the row, before the view buttons (`Divider` between).
     In normal mode the logo stays in the thin bar above the sidebar cover (it must sit next
     to the art). With `GLOVEBOX_SYSTEM_TITLEBAR=1` there's no row, and the buttons go back
@@ -126,6 +135,10 @@ Linux .deb.
     by interpolating between the row and compact positions. At 0 they're pixel-identical
     to the old layouts (checked by diffing screenshots). The transport's cover glow spreads
     over the whole bar. The small cover in the bar is hidden in compact.
+  - The sidebar + main area sit in a wrapper (`mid`) with `min-height: 0` and `clip`: before, a
+    tall view (search shelves, a wrapped header) pushed the player bar out of the window, in
+    compact mode (the full layout showed between the cover and the bar; owner's Mac, 0.6.9) and
+    in a short normal window. Now the main area is clipped at the bottom instead.
   - Rust (`toggle_compact`) animates the window size in step (`animate_window`, 15 ms ticks,
     cubic ease) and lowers the window's minimum (`small-min`) until it's back. It leaves full
     screen / maximized first, remembers the normal size (`cfg.normal_size`) and restores
@@ -284,8 +297,9 @@ Retry-After waits, and then *everything* fails (empty sidebar, empty lists). So:
   for tests) → `prepare_cover` (centred square, ≤640px JPEG, ≤256 KB base64; there's a unit
   test) → shown at once as `local:N` → `api.upload_cover` (scope `ugc-image-upload`,
   SCOPES_VERSION 3).
-  - The hover "Choose Picture…" on your own playlist's header cover is the one deliberate
+  - The hover "Choose Picture…" on your own playlist's header cover is a deliberate
     overlay on artwork: it's an editing control for the user's own playlist, not playback.
+    (The hover darkening on the player bar's small cover was reverted.)
 
 ## Spotify attribution (design guidelines)
 

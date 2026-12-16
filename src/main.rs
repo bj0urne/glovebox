@@ -3945,6 +3945,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let _ = rt();
     let ui = AppWindow::new()?;
+    // the About dialog shows this version (the update popup sets it again)
+    ui.set_update_current(env!("CARGO_PKG_VERSION").into());
     // Linux: lets the dock/taskbar match the window to glovebox.desktop (and its icon); must be set before the window shows
     let _ = slint::set_xdg_app_id("glovebox");
     let cfg = load_config();
