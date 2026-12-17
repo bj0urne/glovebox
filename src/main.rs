@@ -3570,15 +3570,42 @@ impl App {
     }
 
     /// Asks GitHub once whether there's a newer Glovebox (set GLOVEBOX_NO_UPDATE_CHECK to skip).
-    fn check_update(&mut self) {
-        if std::env::var_os("GLOVEBOX_NO_UPDATE_CHECK").is_some() {
+    /// `manual`: Help → Check for Updates… It also offers a version you chose to skip, and says
+    /// what it found (up to date, not built yet, or the error) instead of staying quiet.
+    fn check_update(&mut self, manual: bool) {
+        if !manual && std::env::var_os("GLOVEBOX_NO_UPDATE_CHECK").is_some() {
             return;
         }
-        spawn(update::latest(), |a, r| match r {
-            Ok(Some(rel)) if rel.tag != a.cfg.skip_version => a.offer_update(rel),
-            Ok(_) => {}
-            Err(e) => log_line(&format!("update check: {e}")),
-        });
+        if manual {
+            self.status("Checking for updates…");
+        }
+        spawn(update::latest(), move |a, r| match r {
+            Ok(Some(rel)) if manual || rel.tag != a.cfg.skip_version => {
+                // A release is published before GitHub has finished building its files: only
+                // offer it once this system's file is there, and look again later meanwhile.
+                let ready = update::kind().map(|k| update::asset_for(&rel, &k).is_some()).unwrap_or(true);
+                if ready {
+                    a.offer_update(rel);
+                } else if manual {
+                    a.status(format!("Glovebox {} is out, but its download is still being built. Try again in a few minutes.", rel.version));
+                } else {
+                    log_line(&format!("update: {} is out, but its file for this system isn't ready yet; checking again in 10 min", rel.tag));
+                    slint::Timer::single_shot(Duration::from_secs(600), || with(|a| a.check_update(false)).unwrap_or(()));
+                }
+                }
+                Ok(_) => {
+                    if manual {
+                        a.status(format!("Glovebox {} is the latest version", env!("CARGO_PKG_VERSION")));
+                    }
+                }
+                Err(e) => {
+                    if manual {
+                        a.status(format!("Couldn't check for updates: {e}"));
+                    } else {
+                        log_line(&format!("update check: {e}"));
+                    }
+                }
+                });
     }
 
     fn offer_update(&mut self, rel: update::Release) {
@@ -4148,10 +4175,13 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     });
     ui.on_update_sound(|down| if down { fx::press() } else { fx::release() });
+    ui.on_check_updates(|| {
+        with(|a| a.check_update(true));
+    });
     // leftovers from the last update, then a look for a new one once the window is up
     update::clean_up();
     slint::Timer::single_shot(Duration::from_secs(4), || {
-        with(|a| a.check_update());
+        with(|a| a.check_update(false));
     });
     // the mouse's side buttons (back/forward) anywhere in the window, on every system
     {

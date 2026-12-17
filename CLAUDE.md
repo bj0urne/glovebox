@@ -27,9 +27,16 @@ Linux .deb.
 
 ## Where we are (handoff, 2026-12-15)
 
-- **Released:** 0.6.11 is committed and pushed to `main` (2026-12-17); the owner creates the
+- **Released:** 0.6.12 is committed and pushed to `main` (2026-12-17); the owner creates the
   release/tag in GitHub's UI (this environment can't create tags or releases). Repo is public.
   Next version: wait for his say-so; ask before committing.
+- **0.6.12:** the update popup waits until the release has this system's file; Help → Check
+  for Updates… (also offers a skipped version); About names Glovebox's version in its text.
+- **CI note:** the release job `needs` all three builds, so a queued macOS runner (GitHub runs
+  short of them; it happened for 0.6.1 and 0.6.11) holds back every file of a release. The
+  owner can build the Mac zip himself (`./build-macos.sh`, then
+  `ditto -c -k --keepParent Glovebox.app Glovebox-macos-arm64.zip`) and upload it. Offered:
+  let each build attach its own file; not done unless he asks.
 - **0.6.11:** compact mode keeps its shape when resized (`snap_compact_size`, own
   `cfg.compact_side`); the default compact size is the minimum (`compact-min`); startup opens
   the last list you opened when the last song has no list (`cfg.last_view`).
@@ -163,6 +170,14 @@ Linux .deb.
     overrides the base, `GLOVEBOX_NO_UPDATE_CHECK` turns it off). A 404 (no release, or the
     repo is private) is silent. Newer than `CARGO_PKG_VERSION` and not `cfg.skip_version`
     → the popup ("What's new" shows the release notes, "Skip this version").
+    The popup waits until the release has this system's file (`asset_for`): a release is
+    published before CI has built and attached its files, and offering it then ended in
+    "couldn't update" (owner, 0.6.11). Until the file is there it logs and checks again every
+    10 min.
+  - Help → Check for Updates… (`check-updates`, `check_update(true)`): ignores `skip_version`,
+    and says what it found in the status toast (up to date / still being built / error). Both
+    menus (MenuBar and its ContextMenuArea copy) have it. The About dialog's text starts with
+    "Glovebox <version>" (`update-current`, set at startup); AboutSlint shows Slint's own.
   - UPDATE downloads this system's file and swaps it in (`update::kind`): Linux tarball /
     loose binary → rename over the running exe; .deb in /usr → `pkexec apt-get install`;
     Windows → rename the running .exe to `.old.exe` (deleted next start), copy the new one;

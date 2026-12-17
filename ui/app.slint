@@ -666,6 +666,7 @@ export component AppWindow inherits Window {
         }
         Menu {
             title: "Help";
+            MenuItem { title: "Check for Updates…"; activated => { root.check-updates(); } }
             MenuItem { title: "About Glovebox"; activated => { root.dialog = "about"; } }
         }
     }
@@ -1439,6 +1440,7 @@ export component AppWindow inherits Window {
     in-out property <bool> update-notes-open;
     callback update-press();
     callback update-skip();
+    callback check-updates();
     callback update-sound(bool);              // true: pressed, false: released
     changed dialog => { if root.dialog != "" { root.dlg-kind = root.dialog; } }
     property <float> dlg-fade: root.dialog != "" ? 1 : 0;
@@ -1477,7 +1479,7 @@ export component AppWindow inherits Window {
                         : root.dlg-kind == "soloist" ? "Play on this computer"
                         : root.dlg-kind == "update" ? "Glovebox " + root.update-version + " is available"
                         : root.dlg-kind == "clientid" ? "Spotify Client ID"
-                        : "About Glovebox " + root.update-current;
+                        : "About Glovebox";
                         color: #ffffff; font-size: 16px; font-weight: 700;
                 }
                 if root.dlg-kind == "new": HorizontalLayout {
@@ -1667,6 +1669,7 @@ export component AppWindow inherits Window {
                 }
                 if root.dlg-kind == "about": VerticalLayout {
                     spacing: 10px;
+                    Text { text: "Glovebox " + root.update-current; color: #ffffff; font-size: Pal.font + 1px; font-weight: 700; }
                     Text {
                         text: "A classic-style desktop player for Spotify. Library and playlists use the Spotify Web API with your own Client ID; audio plays through Spotify Soloist, Spotify's own player.\n\nGlovebox is not affiliated with or endorsed by Spotify.";
                         color: #d0d0d0; wrap: word-wrap; font-size: Pal.font;
@@ -1848,6 +1851,7 @@ export component AppWindow inherits Window {
                 width: 42px;
                 help-m := ContextMenuArea {
                     Menu {
+                        MenuItem { title: "Check for Updates…"; activated => { root.check-updates(); } }
                         MenuItem { title: "About Glovebox"; activated => { root.dialog = "about"; } }
                     }
                     TitleMenuLabel { y: 4px; height: parent.height - 8px; text: "Help"; clicked => { help-m.show({ x: 0, y: 26px }); } }
