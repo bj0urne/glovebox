@@ -412,8 +412,10 @@ export component AppWindow inherits Window {
     preferred-height: 820px;
     // compact mode lets the window shrink to the small player (Rust lowers these while it animates)
     // Connect mode: no smaller than its default (cover + stereo); it scales up diagonally from there
-    min-width: root.connect-mode ? 620px : root.small-min ? 360px : 940px;
-    min-height: root.connect-mode ? root.row-h + 706px : root.small-min ? 360px : 600px;
+    // Connect mode and (once it's reached) compact mode: the default size is the smallest
+    in-out property <bool> compact-min;
+    min-width: root.connect-mode || (root.compact && root.compact-min) ? 620px : root.small-min ? 360px : 940px;
+    min-height: root.connect-mode || (root.compact && root.compact-min) ? root.row-h + 706px : root.small-min ? 360px : 600px;
     background: Pal.base;
     default-font-family: "Noto Sans";
     icon: @image-url("icons/app.png");

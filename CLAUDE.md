@@ -27,9 +27,12 @@ Linux .deb.
 
 ## Where we are (handoff, 2026-12-15)
 
-- **Released:** 0.6.10 is committed and pushed to `main` (2026-12-16); the owner creates the
+- **Released:** 0.6.11 is committed and pushed to `main` (2026-12-17); the owner creates the
   release/tag in GitHub's UI (this environment can't create tags or releases). Repo is public.
   Next version: wait for his say-so; ask before committing.
+- **0.6.11:** compact mode keeps its shape when resized (`snap_compact_size`, own
+  `cfg.compact_side`); the default compact size is the minimum (`compact-min`); startup opens
+  the last list you opened when the last song has no list (`cfg.last_view`).
 - **0.6.10:** tall views no longer push the player bar out of the window (compact mode and short
   windows); window minimum width 940 (the playlist header's right column was cut at 900);
   minimise / un-minimise both in the Spotify bar by the cover; search rows (Artists, Albums,
@@ -57,7 +60,7 @@ Linux .deb.
     Spotify's WebSocket API docs); `entity_track` reads them (and `artist_id`).
   - Display: artist only at the default size; the album shows once the window is ≥ 680 px wide.
   - Diagonal scaling: min size = the default (620 + row + 86). After a resize settles (350 ms,
-    `SNAP` timer from the winit Resized event), `snap_connect_size` eases the window back to
+    `SNAP` timer from the winit Resized event), `snap_compact_size` eases the window back to
     cover + stereo proportions, following whichever edge moved; the side is saved
     (`cfg.connect_side`) and used at startup and when entering Connect mode.
     A live lock during the drag (macOS `windowWillResize:toSize:`, Windows WM_SIZING, X11 aspect
@@ -139,6 +142,15 @@ Linux .deb.
     tall view (search shelves, a wrapped header) pushed the player bar out of the window, in
     compact mode (the full layout showed between the cover and the bar; owner's Mac, 0.6.9) and
     in a short normal window. Now the main area is clipped at the bottom instead.
+  - Resizing keeps the shape, like Connect mode: `snap_compact_size` (350 ms after the last
+    Resized event) eases the window back to cover + stereo, following the edge that moved, never
+    below 620. Compact remembers its own size (`cfg.compact_side`; Connect keeps `connect_side`).
+  - The default compact size is also the window's minimum (owner's wish), in Connect mode and,
+    once the shrink animation is done, in compact mode (`compact-min`, set in `toggle_compact`'s
+    done callback and at a compact startup; cleared when leaving). `small-min` (360) only covers
+    the animation.
+    Before this (0.6.10 and earlier) the normal compact mode letterboxed with dark side bars on
+    every system; only Connect mode snapped.
   - Rust (`toggle_compact`) animates the window size in step (`animate_window`, 15 ms ticks,
     cubic ease) and lowers the window's minimum (`small-min`) until it's back. It leaves full
     screen / maximized first, remembers the normal size (`cfg.normal_size`) and restores
@@ -369,6 +381,11 @@ Retry-After waits, and then *everything* fails (empty sidebar, empty lists). So:
     restore, for configs saved by older builds) and updates ctx, `restore` and `cfg.last`;
   - `remember_last` doesn't save a song without its artist;
   - a saved song with no list (`view: ""`) attaches to the first list that opens if it's in it.
+- **Where it starts when the last song has no list** (`view: ""`: the song was started from
+  another device or by Soloist's autoplay, so `follow_uri` cleared `ctx_key`): the last list
+  you *opened* (`cfg.last_view`, saved in `open()`: playlists, liked, album:/artist:, not
+  search or the queue), else the first playlist you own. Before (0.6.10), always the first
+  owned playlist, which looked like "always the same random playlist" to the owner.
 - Test: `/tmp/mock/mock_spotify.py` (fake Web API, port 9999) + `/tmp/fakesolo/bin/soloist`
   (fake Soloist that reports a different paused song at startup), via `GLOVEBOX_API_BASE`,
   `GLOVEBOX_TOKEN_URL`, `GLOVEBOX_SOLOIST_DIR` (cloud workspace only; `/tmp/restore_test.sh`).

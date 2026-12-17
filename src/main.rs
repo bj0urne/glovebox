@@ -64,6 +64,13 @@ struct Config {
     /// Connect mode's cover size (the window scales with it), if made bigger than the default.
     #[serde(default)]
     connect_side: Option<f32>,
+    /// Compact mode's cover size (its own, apart from Connect mode's), if made bigger.
+    #[serde(default)]
+    compact_side: Option<f32>,
+    /// The last list you opened (playlist id, "liked", "album:…", "artist:…"): where Glovebox
+    /// starts when the last song has no list to go back to.
+    #[serde(default)]
+    last_view: String,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -958,6 +965,10 @@ impl App {
     }
 
     fn open(&mut self, key: &str) {
+        if self.mode == Mode::Live && !key.is_empty() && key != "queue" && !key.starts_with("search") && self.cfg.last_view != key {
+            self.cfg.last_view = key.to_string();
+            save_config(&self.cfg);
+        }
         // leaving a search: keep its results (with everything scrolled in so far)
         if self.view.id == "search" && !self.view.loading {
             self.last_search = Some(self.view.clone());
@@ -3308,11 +3319,16 @@ impl App {
                 if !first {
                     return;
                 }
-                let first = a.playlists.iter().find(|p| p.owned).map(|p| p.id.clone()).unwrap_or("liked".into());
+                let known = |a: &App, v: &str| v.contains(':') || v == "liked" || a.playlists.iter().any(|p| p.id == v);
+                // with no list to go back to: the last list you opened, else your first playlist
+                let first = Some(a.cfg.last_view.clone())
+                    .filter(|v| !v.is_empty() && known(a, v))
+                    .or_else(|| a.playlists.iter().find(|p| p.owned).map(|p| p.id.clone()))
+                    .unwrap_or("liked".into());
                 // reopen where the last song was played from, with that song loaded and paused
                 match a.cfg.last.clone().filter(|l| !l.track.uri.is_empty()) {
                     Some(l) => {
-                        let known = l.view.contains(':') || l.view == "liked" || a.playlists.iter().any(|p| p.id == l.view);
+                        let known = known(a, &l.view);
                         let view = l.view.clone();
                         a.restore_last(l);
                         if known && !view.is_empty() && view != "queue" {
@@ -3631,17 +3647,30 @@ impl App {
         side_size(self.cfg.connect_side.unwrap_or(620.0).max(620.0))
     }
 
+    /// The compact window, in Connect mode or the normal compact mode (each keeps its own size).
+    fn compact_window_size(&self) -> slint::LogicalSize {
+        if self.connect { self.connect_size() } else { side_size(self.cfg.compact_side.unwrap_or(620.0).max(620.0)) }
+    }
+
     /// Connect mode scales the window diagonally: once a resize settles, the window eases back to
     /// the shape of cover + stereo, following whichever edge was dragged.
-    fn snap_connect_size(&mut self) {
+    /// Compact mode (and Connect mode, which is always compact) keeps the window's shape: once a
+    /// resize settles, it eases back to cover + stereo, following whichever edge was dragged.
+    fn snap_compact_size(&mut self) {
         let win = self.ui.window();
-        if !self.connect || win.is_maximized() || win.is_fullscreen() || WIN_ANIM.with(|t| t.running()) {
+        if !(self.connect || self.ui.get_compact())
+            || win.is_maximized()
+            || win.is_fullscreen()
+            || self.ui.get_art_mode() == ArtMode::Full
+            || WIN_ANIM.with(|t| t.running())
+        {
             return;
         }
         let scale = win.scale_factor();
         let now = win.size().to_logical(scale);
         let extra = compact_size().height - 620.0; // title bar row + stereo
-        let last = self.cfg.connect_side.unwrap_or(620.0);
+        let saved = if self.connect { self.cfg.connect_side } else { self.cfg.compact_side };
+        let last = saved.unwrap_or(620.0);
         let (by_w, by_h) = (now.width, now.height - extra);
         let side = if (by_w - last).abs() >= (by_h - last).abs() { by_w } else { by_h };
         let side = side.max(620.0).round();
@@ -3649,8 +3678,12 @@ impl App {
         if (want.width - now.width).abs() > 1.5 || (want.height - now.height).abs() > 1.5 {
             animate_window(&self.ui, None, want.to_physical(scale), 180, || {});
         }
-        if self.cfg.connect_side != Some(side) {
-            self.cfg.connect_side = Some(side);
+        if saved != Some(side) {
+            if self.connect {
+                self.cfg.connect_side = Some(side);
+            } else {
+                self.cfg.compact_side = Some(side);
+            }
             save_config(&self.cfg);
         }
     }
@@ -3684,7 +3717,7 @@ impl App {
             self.normal_size = Some(win.size());
             let n = win.size().to_logical(scale);
             self.cfg.normal_size = Some((n.width, n.height));
-            if self.connect { self.connect_size() } else { compact_size() }.to_physical(scale)
+            self.compact_window_size().to_physical(scale)
         } else {
             self.normal_size.take().unwrap_or_else(|| {
                 let (w, h) = self.cfg.normal_size.unwrap_or((1300.0, 840.0));
@@ -3692,12 +3725,19 @@ impl App {
             })
         };
         self.ui.set_small_min(true);
+        self.ui.set_compact_min(false);
         self.ui.set_compact(on);
         self.cfg.compact = on;
         save_config(&self.cfg);
         let w = self.ui.as_weak();
         animate_window(&self.ui, None, target, 320, move || {
             if on {
+                // there: the default compact size is also the smallest
+                with(|a| {
+                    if a.ui.get_compact() {
+                        a.ui.set_compact_min(true);
+                    }
+                });
                 return;
             }
             with(|a| {
@@ -4126,10 +4166,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 });
             }
             if let winit::event::WindowEvent::Resized(_) = ev {
-                // Connect mode: snap to the cover's proportions once the resize stops
-                if with(|a| a.connect).unwrap_or(false) && !WIN_ANIM.with(|t| t.running()) {
+                // compact / Connect mode: snap to the cover's proportions once the resize stops
+                if with(|a| a.connect || a.ui.get_compact()).unwrap_or(false) && !WIN_ANIM.with(|t| t.running()) {
                     SNAP.with(|t| t.start(slint::TimerMode::SingleShot, Duration::from_millis(350), || {
-                        with(|a| a.snap_connect_size());
+                        with(|a| a.snap_compact_size());
                     }));
                 }
             }
@@ -4533,7 +4573,8 @@ fn main() -> Result<(), slint::PlatformError> {
     if compact {
         ui.set_compact(true);
         ui.set_small_min(true);
-        let size = with(|a| if a.connect { a.connect_size() } else { compact_size() }).unwrap_or_else(compact_size);
+        ui.set_compact_min(true);
+        let size = with(|a| a.compact_window_size()).unwrap_or_else(compact_size);
         ui.window().set_size(size);
     } else {
         ui.window().set_size(slint::LogicalSize::new(1300.0, 840.0));
