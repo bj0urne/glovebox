@@ -27,9 +27,51 @@ Linux .deb.
 
 ## Where we are (handoff, 2026-12-15)
 
-- **Released:** 0.6.12 is committed and pushed to `main` (2026-12-17); the owner creates the
-  release/tag in GitHub's UI (this environment can't create tags or releases). Repo is public.
+- **Released:** 0.6.13 is committed and pushed to `main` (2026-12-19); the owner creates the
+  release/tag in GitHub's UI. Repo is public.
   Next version: wait for his say-so; ask before committing.
+- **0.6.13** (was previewed as 0.6.12-preview…preview4):
+  - **Following other devices** (owner: "play on my iPhone and Glovebox doesn't notice"): while
+    output is Soloist and Soloist isn't the active device, `poll` → `watch_elsewhere` reads
+    `/me/player` (every 3 s while something plays, 12 s while quiet; right away after Soloist's
+    `device_changed` inactive). Another device playing → `output = Remote`, `following = true`
+    (not saved to cfg). Back to Soloist when that device is gone (204), when the player state names
+    Soloist's device, when Soloist reports it was picked (`picked_here` in `on_soloist`), or on any
+    `pick_device`. While following a paused device the poll slows to 6 s.
+  - **Picked on the phone after a restart:** Soloist's song reports during `resume_pending` are kept
+    in `solo_track`; once it really plays (`State` playing / `Status` playing), `taken_over()` drops
+    the restore and the kept song is followed, so Pause/Play control Soloist instead of starting the
+    restored song. A remote that really plays also ends the restore (`sync_remote`).
+  - **SOURCE menu** replaces the "Play on" dialog (owner picked design B from a canvas mockup):
+    `SourceMenu` in app.slint, a faceplate with screws and the device list on VFD glass (Glovebox
+    Dots, ▸ on the output, waves on Spotify's active device, ghost dots for restricted ones, short
+    tags from `device_tag`, names upper-cased in Rust). `source-open` (Rust: `open_devices`,
+    `pick_device`, Escape); it points at whichever SOURCE key is on screen (`KeyBank.src-cx`,
+    `keys-top`, read through `absolute-position`; full screen uses `fs-kb`), sits above all the
+    keys (compact's 2x2 too) and latches SOURCE. A click outside or on SOURCE closes it.
+    Opening, the SOURCE key "jumps off" and grows into the menu: `src-anim.t` (states with
+    `in`/`out` animations: 320 ms with a little overshoot, 220 ms back) drives `SourceMenu.t`; the
+    plate's rectangle morphs from the key's (`key-x`/`key-y` from `KeyBank.src-top`) to the menu's,
+    light brushed metal turning into the faceplate, and the contents are scaled into it
+    (`transform-scale-x/y`) and fade in. Femtovg (macOS, most Linux) scales; the software renderer
+    ignores the scale, so there the plate just uncovers the contents. Checked with
+    `SLINT_BACKEND=winit-femtovg LIBGL_ALWAYS_SOFTWARE=1` in Xvfb (`/tmp/follow_gl.sh`,
+    `/tmp/capanim.sh` grabs frames). Two shadows (wide soft + tight dark). The glass has the
+    display's bezel and inner shadow; its reflection was tried and removed (owner: didn't fit).
+  - **Switching to this computer restarted the song** (owner: Glovebox → iPhone keeps the time,
+    iPhone → Glovebox started over). Not reproducible with the fakes (Glovebox sends Spotify's
+    transfer); the fix is a guard: `handover` (song, position, time) is set when SOURCE moves
+    playback to Soloist and when the phone picks Glovebox while following it. Soloist's first
+    position report for that song within 12 s (`check_handover`): more than 3 s short of where
+    it was → `seek` there, logged ("Soloist started the song from … seeking to …"). Ask for that
+    log line if it still happens.
+  - **Compact cover drags the window** (`WindowMoveArea` around the double-click TouchArea).
+  - **Bar too long with long artist names:** the hidden measuring texts in `Vfd` (`am`, `sm`) gave
+    the display their own width as its minimum (a hidden child's min-width still counts, even with
+    `width: 0px`), pushing the keys out of a compact window. They have `min-width: 0px` now, and
+    `Marquee` too. Don't give them `max-width: 0px`: that collapses the whole display.
+  - Tests: `/tmp/follow_test.sh` (mock API `/me/player` reads `/tmp/mock/player.json`; fake Soloist
+    `soloist.follow` waits for `/tmp/fakesolo/pick`, `FAKE_SOLO_NOSTATE=1` sends only song + status).
 - **0.6.12:** the update popup waits until the release has this system's file; Help → Check
   for Updates… (also offers a skipped version); About names Glovebox's version in its text.
 - **CI note:** the release job `needs` all three builds, so a queued macOS runner (GitHub runs
@@ -296,6 +338,8 @@ Retry-After waits, and then *everything* fails (empty sidebar, empty lists). So:
   desktop app start from the beginning. Only falls back to `remote_play(pos)` if transfer fails.
 - **Remote output** polls `/me/player` every 1.5 s. Keep it that way only while playing on
   a Connect device.
+- **Watching for other devices** (Soloist idle): `/me/player` every 3 s while something plays
+  elsewhere, every 12 s while nothing does; following a paused device: every 6 s.
 
 ## Loading speed
 

@@ -35,14 +35,17 @@ After that, Glovebox remembers you. **File → Log Out** forgets the login.
 
 ## Where the sound comes from
 
-Click the device button in the player bar (or **Playback → Play On…**) to choose:
+Press **SOURCE** on the stereo (or **Playback → Play On…**) to choose. A small panel rises out of the stereo with the devices on the same dot-matrix glass as the display: ▸ marks the one Glovebox plays on, the waves show which one Spotify is playing, and devices that can't be controlled from here are dimmed. **REFRESH** looks again; click outside it, press SOURCE again or Esc to close it.
 
-- **This computer (Spotify Soloist)**, the default and recommended choice. Soloist is Spotify's own player for headless setups. It uses the same playback engine as the Spotify app, so it plays every Premium account, in lossless where your plan has it. Glovebox runs it in the background and controls it, so no other app needs to be open. The first time you press play, Glovebox asks for two things:
+
+- **This computer** (Spotify Soloist), the default and recommended choice. Soloist is Spotify's own player for headless setups. It uses the same playback engine as the Spotify app, so it plays every Premium account, in lossless where your plan has it. Glovebox runs it in the background and controls it, so no other app needs to be open. The first time you press play, Glovebox asks for two things:
   1. **A personal Soloist key.** Open <https://developer.spotify.com/dashboard/soloist>, accept Spotify's terms, generate a key and paste it into Glovebox. Glovebox then downloads Soloist from Spotify's own server (`soloist-builds.spotifycdn.com`). It's never bundled with Glovebox.
   2. **Pairing, once.** On your phone or another computer on the same Wi-Fi, open Spotify, tap the devices icon and choose **Glovebox (your computer's name)**. After that, Glovebox starts it automatically.
 
   Soloist runs on Apple Silicon Macs (macOS 13+), Linux (x86_64, ARM) and Windows (x86_64). Spotify's builds expire after 90 days, and Glovebox downloads the current one automatically when that happens. Soloist's log is in Glovebox's data folder (`soloist/soloist.log`), which on a Mac is `~/Library/Application Support/glovebox/soloist/soloist.log`.
 - **Any Spotify Connect device**: the official app on another computer, your phone, a speaker or a TV. Glovebox sends the songs there and follows what's playing.
+
+When you start something on another device yourself (say, your phone) while Glovebox isn't playing, Glovebox follows it within a few seconds: the display, cover and controls show what that device plays, and play, pause and skip control it. Choose Glovebox in that device's list (or this computer under SOURCE) and it plays here again.
 
 If you're upgrading from the first version, Glovebox asks you to log in once more, because controlling devices needs one extra permission.
 
@@ -67,7 +70,7 @@ Spotify only lets apps list the songs of playlists you own (or collaborate on). 
 
 **Connect mode** is for when you don't want to make a Spotify developer app: choose **Connect Only** on the setup screen. Glovebox becomes a Spotify Connect speaker: pick music in the Spotify app on your phone or computer, choose Glovebox as the device, and it plays and shows it here in compact mode. It needs only a Soloist key (the steps are shown where the cover goes) and pairing once from the Spotify app. There are no playlists, library or search in this mode: LIKE and REPEAT are off (they need Spotify's Web API), and SOURCE is covered by a blank plate, since Glovebox only receives. The display shows the song and artist; drag a window corner to make the whole player bigger (it keeps its shape), and the display then has room for the album too. Glovebox remembers Connect mode; the red **✕ Connect** button in the title bar (or File → Leave Connect Mode) goes back to the setup screen. File → **Spotify Client ID…** and **Spotify Soloist Key…** change either key at any time.
 
-**Compact mode** shrinks Glovebox to a small player: just the cover, square, with the stereo under it. The stereo's parts rearrange to fit (previous and next stacked beside play, the four keys in a 2x2 block next to the volume knob) and the display gets the room that's left. Turn it on and off with the **compact** button in the title bar, or **View → Compact Mode**. In compact mode Spotify's logo moves up into the title bar too, right above the cover. Drag an edge or corner to make the compact player bigger; when you let go it settles back into shape (square cover, stereo under it). Glovebox remembers compact mode, its size, and the window size to go back to.
+**Compact mode** shrinks Glovebox to a small player: just the cover, square, with the stereo under it. The stereo's parts rearrange to fit (previous and next stacked beside play, the four keys in a 2x2 block next to the volume knob) and the display gets the room that's left. Turn it on and off with the **compact** button in the title bar, or **View → Compact Mode**. In compact mode Spotify's logo moves up into the title bar too, right above the cover. Drag an edge or corner to make the compact player bigger; when you let go it settles back into shape (square cover, stereo under it). Drag the cover to move the window; double-click it for full screen. Glovebox remembers compact mode, its size, and the window size to go back to.
 
 Moving between the normal window, compact mode and full screen is animated: the window grows and shrinks smoothly while the parts move into place. (On macOS, full screen uses the system's own animation. On Linux with Wayland, the system decides where the window sits, so it only changes size.)
 

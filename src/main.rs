@@ -214,7 +214,17 @@ struct App {
     solo: Option<soloist::Handle>,
     solo_ready: bool,
     solo_active: bool,
+    /// Output follows a device the user started playback on elsewhere (not picked in Glovebox,
+    /// so not saved): back to Soloist when that device stops or Glovebox is chosen again.
+    following: bool,
+    /// next look at the account's player while Soloist isn't active (3 s, 12 s while nothing plays)
+    watch_next: Instant,
+    /// Soloist's last song report, kept while a restored song waits for Play.
+    solo_track: Option<(String, Option<TrackInfo>)>,
     solo_dev: Option<String>,
+    /// Playback just moved to Soloist from another device: the song and where it was, and when.
+    /// If Soloist then starts that song from the beginning, Glovebox seeks it back (`check_handover`).
+    handover: Option<(String, u32, Instant)>,
     solo_busy: bool,
     solo_restarts: u32,
     solo_pending_play: bool,
@@ -344,6 +354,21 @@ fn fmt_time(ms: i64) -> String {
 fn fmt_added(iso: &str) -> String {
     // "2024-05-01T12:00:00Z" -> "2024-05-01"; demo strings pass through.
     if iso.len() >= 10 && iso.as_bytes()[4] == b'-' { iso[..10].to_string() } else { iso.to_string() }
+}
+
+/// The SOURCE menu's short tag for a Spotify device type.
+fn device_tag(kind: &str) -> &'static str {
+    match kind.to_ascii_lowercase().as_str() {
+        "computer" => "APP",
+        "smartphone" => "PHONE",
+        "tablet" => "TABLET",
+        "speaker" | "castaudio" | "audiodongle" => "SPKR",
+        "tv" | "castvideo" | "stb" => "TV",
+        "avr" => "AMP",
+        "gameconsole" => "GAME",
+        "automobile" => "CAR",
+        _ => "",
+    }
 }
 
 fn ss(s: &str) -> SharedString {
@@ -2074,7 +2099,7 @@ impl App {
 
     fn open_devices(&mut self, note: String) {
         self.ui.set_devices_note(ss(&note));
-        self.ui.set_dialog(ss("devices"));
+        self.ui.set_source_open(true);
         self.refresh_devices();
     }
 
@@ -2083,9 +2108,11 @@ impl App {
         if soloist::archive_url().is_some() {
             rows.push(DeviceItem {
                 id: ss("soloist"),
-                name: ss("This computer (Spotify Soloist)"),
-                kind: ss(if self.solo_ready { "Recommended · ready" } else if self.cfg.soloist_key.is_empty() { "Recommended · needs setup" } else { "Recommended · starting" }),
+                name: ss("THIS COMPUTER"),
+                tag: ss(if self.solo_ready { "HERE" } else if self.cfg.soloist_key.is_empty() { "SETUP" } else { "WAIT" }),
                 selected: self.output == Output::Soloist,
+                waves: false,
+                locked: false,
             });
         }
         let solo_name = soloist::device_name();
@@ -2096,14 +2123,12 @@ impl App {
         for d in self.devices.iter().filter(|d| d.name != solo_name) {
             rows.push(DeviceItem {
                 id: ss(&d.id),
-                name: ss(&d.name),
-                kind: ss(&format!(
-                    "{}{}{}",
-                    d.kind,
-                    if d.active { " · active" } else { "" },
-                    if d.restricted { " · can't be controlled" } else { "" }
-                )),
+                name: ss(&d.name.to_uppercase()),
+                tag: ss(device_tag(&d.kind)),
                 selected: d.id == cur,
+                // Spotify's active device, while something plays
+                waves: d.active && (self.ui.get_playing() || d.id != cur),
+                locked: d.restricted,
             });
         }
         self.ui.set_devices(ModelRc::new(VecModel::from(rows)));
@@ -2130,9 +2155,12 @@ impl App {
     }
 
     fn pick_device(&mut self, id: &str) {
+        // chosen in Glovebox: no longer just following another device
+        self.following = false;
         let was_playing = self.ui.get_playing();
         let pos = self.ui.get_position_ms().max(0) as u32;
         self.ui.set_dialog(SharedString::new());
+        self.ui.set_source_open(false);
         self.ui.set_devices_note(SharedString::new());
         // Something is playing on a Spotify device: hand that playback over with Spotify's own
         // transfer, the way Spotify's device picker does, so it carries on where it is. (Starting
@@ -2145,6 +2173,11 @@ impl App {
                 Output::Remote { .. } => true,
             };
         if id == "soloist" {
+            if moving {
+                if let Some(t) = self.current() {
+                    self.handover = Some((t.uri.clone(), pos, Instant::now()));
+                }
+            }
             if moving && self.solo_ready {
                 if let (Some(dev), Some(api)) = (self.solo_dev.clone(), self.api.clone()) {
                     self.output = Output::Soloist;
@@ -2215,6 +2248,34 @@ impl App {
                 a.remote_play(pos);
             }
         });
+    }
+
+    /// Right after playback moved here from another device, Soloist reported `at_ms` into the
+    /// song. Some handovers start the song from the beginning (Spotify's transfer to Soloist, or
+    /// the fallback that sends the songs again): then seek to where it was on the other device.
+    fn check_handover(&mut self, at_ms: u64) {
+        let Some((uri, pos, since)) = self.handover.clone() else { return };
+        let waited = since.elapsed();
+        if waited > Duration::from_secs(12) {
+            self.handover = None;
+            return;
+        }
+        if self.current().map(|t| t.uri != uri).unwrap_or(true) {
+            // another song (or none yet): not ours to fix; give it a moment, a late report may follow
+            if waited > Duration::from_secs(4) {
+                self.handover = None;
+            }
+            return;
+        }
+        self.handover = None;
+        let want = pos as u64 + waited.as_millis() as u64;
+        if want > 5000 && at_ms + 3000 < want {
+            if let Some(h) = &self.solo {
+                log_line(&format!("Soloist started the song from {} ms after the switch; seeking to {} ms, where it was", at_ms, want));
+                h.cmd("seek", serde_json::json!({ "position_ms": want }));
+                self.ui.set_position_ms(want as i32);
+            }
+        }
     }
 
     /// Pause whatever the current output is playing, before switching.
@@ -2290,29 +2351,93 @@ impl App {
 
     /// Poll the remote device so the UI follows what it plays.
     fn poll(&mut self) {
-        let Output::Remote { .. } = self.output else { return }; // Soloist reports by itself
+        if self.output == Output::Soloist {
+            self.watch_elsewhere();
+            return;
+        }
         if self.mode != Mode::Live || self.remote_busy || Instant::now() < self.quiet_until {
+            return;
+        }
+        // following a device that's paused: every 6 s is enough
+        if self.following && Instant::now() < self.watch_next {
             return;
         }
         let Some(api) = self.api.clone() else { return };
         self.remote_busy = true;
         spawn(async move { api.player_state().await }, |a, r| {
             a.remote_busy = false;
+            let playing = matches!(&r, Ok(Some(st)) if st.is_playing);
+            a.watch_next = Instant::now() + Duration::from_secs(if playing { 0 } else { 6 });
             if Instant::now() < a.quiet_until {
                 return;
             }
             match r {
                 Ok(Some(st)) => a.sync_remote(st),
-                Ok(None) => a.ui.set_playing(false),
+                Ok(None) => {
+                    a.ui.set_playing(false);
+                    if a.following {
+                        // the device that took over is gone: Glovebox plays here again
+                        a.stop_following();
+                    }
+                }
                 Err(_) => {}
             }
         });
     }
 
+    /// While Soloist isn't the active device, look every 3 s at what the account plays: when you
+    /// start something on your phone (or anywhere else), Glovebox follows it like a remote, so
+    /// the display, cover and controls are that device's.
+    fn watch_elsewhere(&mut self) {
+        if self.mode != Mode::Live || self.connect || self.solo_active || self.remote_busy || Instant::now() < self.quiet_until {
+            return;
+        }
+        if Instant::now() < self.watch_next {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        self.remote_busy = true;
+        spawn(async move { api.player_state().await }, |a, r| {
+            a.remote_busy = false;
+            // look again soon while something plays somewhere, less often while all is quiet
+            let busy = matches!(&r, Ok(Some(st)) if st.is_playing);
+            a.watch_next = Instant::now() + Duration::from_secs(if busy { 3 } else { 12 });
+            if a.output != Output::Soloist || a.solo_active {
+                return;
+            }
+            let Ok(Some(st)) = r else { return };
+            let ours = a.solo_dev.as_deref() == Some(st.device_id.as_str()) || st.device_name == soloist::device_name();
+            if st.is_playing && !st.device_id.is_empty() && !ours {
+                log_line(&format!("Following playback on {}", st.device_name));
+                a.output = Output::Remote { id: st.device_id.clone(), name: st.device_name.clone() };
+                a.following = true;
+                a.device_rows();
+                a.status(format!("Playing on {}", st.device_name));
+                a.sync_remote(st);
+            }
+        });
+    }
+
+    /// Back to playing here (Soloist), without touching the other device.
+    fn stop_following(&mut self) {
+        self.following = false;
+        self.output = Output::Soloist;
+        self.device_rows();
+    }
+
     fn sync_remote(&mut self, st: api::RemoteState) {
+        if !st.device_id.is_empty() && self.solo_dev.as_deref() == Some(st.device_id.as_str()) {
+            // playback came back to this computer (chosen on the phone): Soloist reports from here on
+            self.stop_following();
+            return;
+        }
         // a restored song waiting for Play stays, unless the device really plays something
         if self.resume_pending && !st.is_playing {
             return;
+        }
+        if self.resume_pending {
+            // the device really plays something: that's the song now, Play mustn't start the restored one
+            self.taken_over();
         }
         if !st.device_id.is_empty() {
             if let Output::Remote { id, .. } = &self.output {
@@ -2386,6 +2511,14 @@ impl App {
                 self.open("queue");
             }
         }
+    }
+
+    /// Playback started here from elsewhere while the restored song waited for Play: drop the
+    /// restore, so Play/Pause control what's really playing.
+    fn taken_over(&mut self) {
+        self.resume_pending = false;
+        self.resume_ctx = None;
+        self.restore = None;
     }
 
     // ------------------------------------------------------------ Spotify Soloist
@@ -2509,6 +2642,23 @@ impl App {
 
     fn on_soloist(&mut self, ev: soloist::Ev) {
         use soloist::Ev;
+        // Glovebox was chosen as the speaker from another device (the phone's device list) while
+        // it showed that device's playback: play here again.
+        let picked_here = match &ev {
+            Ev::State { status, active, .. } => *active && (status == "playing" || status == "buffering"),
+            Ev::Active(active) => *active,
+            Ev::Status(st) => self.solo_active && (st == "playing" || st == "buffering"),
+            _ => false,
+        };
+        if picked_here && self.following {
+            if self.ui.get_playing() {
+                if let Some(t) = self.current() {
+                    self.handover = Some((t.uri.clone(), self.ui.get_position_ms().max(0) as u32, Instant::now()));
+                }
+            }
+            log_line("Playback moved to this computer");
+            self.stop_following();
+        }
         let ours = self.output == Output::Soloist;
         match ev {
             Ev::Connected => {}
@@ -2559,11 +2709,24 @@ impl App {
                 if self.resume_pending && !playing {
                     return;
                 }
+                if self.resume_pending {
+                    // Something else started playback here (Glovebox picked on the phone): that's
+                    // the song now, not the restored one waiting for Play.
+                    self.taken_over();
+                    if item.is_none() {
+                        if let Some((uri, t)) = self.solo_track.take() {
+                            self.follow_uri(&uri, t);
+                        }
+                    }
+                }
                 if let Some((uri, t)) = item {
                     self.follow_uri(&uri, t);
                 }
                 if let Some((p, ts, sp)) = pos {
                     self.ui.set_position_ms(soloist::position_now(p, ts, sp) as i32);
+                    if playing {
+                        self.check_handover(soloist::position_now(p, ts, sp).max(0) as u64);
+                    }
                 }
                 if let Some(v) = volume {
                     self.ui.set_volume(v as f32 / 100.0);
@@ -2572,6 +2735,10 @@ impl App {
             }
             Ev::Track(uri, t) => {
                 // see Ev::State: a report while the restored song waits for Play isn't playback
+                // (yet): keep it, in case playback starts here from another device
+                if ours && self.resume_pending {
+                    self.solo_track = Some((uri.clone(), t.clone()));
+                }
                 if ours && !self.resume_pending {
                     self.solo_active = true;
                     // Ignore a late report about the previous song right after Glovebox asked for a new one.
@@ -2585,6 +2752,12 @@ impl App {
                 if ours {
                     if st == "playing" || st == "buffering" {
                         self.solo_active = true;
+                        if self.resume_pending {
+                            self.taken_over();
+                            if let Some((uri, t)) = self.solo_track.take() {
+                                self.follow_uri(&uri, t);
+                            }
+                        }
                     }
                     self.ui.set_playing(st == "playing" || st == "buffering");
                 }
@@ -2592,11 +2765,16 @@ impl App {
             Ev::Position(p, ts, sp) => {
                 if ours {
                     self.ui.set_position_ms(soloist::position_now(p, ts, sp) as i32);
+                    self.check_handover(soloist::position_now(p, ts, sp).max(0) as u64);
                 }
             }
             Ev::Active(active) => {
                 let was = self.solo_active;
                 self.solo_active = active;
+                if !active {
+                    // another device took over: look at what it plays right away
+                    self.watch_next = Instant::now();
+                }
                 if ours && was && !active {
                     self.ui.set_playing(false);
                     self.status("Playback moved to another device");
@@ -3804,7 +3982,9 @@ impl App {
         use slint::platform::Key;
         let k = |key: Key| -> bool { SharedString::from(key) == text };
         if k(Key::Escape) {
-            if self.ui.get_dialog() != "" {
+            if self.ui.get_source_open() {
+                self.ui.set_source_open(false);
+            } else if self.ui.get_dialog() != "" {
                 self.ui.set_dialog(SharedString::new());
             } else if self.ui.get_art_mode() == ArtMode::Full {
                 self.set_art_mode(ArtMode::Sidebar);
@@ -4085,7 +4265,11 @@ fn main() -> Result<(), slint::PlatformError> {
         solo: None,
         solo_ready: false,
         solo_active: false,
+        following: false,
+        watch_next: Instant::now(),
+        solo_track: None,
         solo_dev: None,
+        handover: None,
         solo_busy: false,
         solo_restarts: 0,
         solo_pending_play: false,
