@@ -27,9 +27,11 @@ Linux .deb.
 
 ## Where we are (handoff, 2026-12-15)
 
-- **Released:** 0.6.13 is committed and pushed to `main` (2026-12-19); the owner creates the
+- **Released:** 0.6.14 is committed and pushed to `main` (2026-12-27); the owner creates the
   release/tag in GitHub's UI. Repo is public.
   Next version: wait for his say-so; ask before committing.
+- **0.6.14:** the "OPEN SPOTIFY →" text is gone from list headers and
+  full screen: everywhere it's the logo (or the word "Spotify") + box-and-arrow, one link.
 - **0.6.13** (was previewed as 0.6.12-preview…preview4):
   - **Following other devices** (owner: "play on my iPhone and Glovebox doesn't notice"): while
     output is Soloist and Soloist isn't the active device, `poll` → `watch_elsewhere` reads
@@ -374,11 +376,12 @@ Retry-After waits, and then *everything* fails (empty sidebar, empty lists). So:
 
 ## Spotify attribution (design guidelines)
 
-- **Logo:** Spotify's full logo, white on dark, at least 70px wide, never on artwork, and an
-  "OPEN SPOTIFY" link (the wording is set by the guidelines) next to Spotify content. Where:
+- **Logo:** Spotify's full logo, white on dark, at least 70px wide, never on artwork, next to
+  Spotify content, with a small box-and-arrow after it; both are the link (`SpotifyLink`).
+  The guidelines' wording is "OPEN SPOTIFY", but the owner wanted that text gone (0.6.14), so
+  don't bring it back. Where:
   - the sidebar's attribution bar (always shown with a song; it also holds the to-bar /
-    to-sidebar / full-screen buttons, so nothing covers the art). Here the owner wanted no
-    "OPEN SPOTIFY" text: the logo itself is the link (`SpotifyLink { show-label: false }`);
+    to-sidebar / full-screen buttons, so nothing covers the art);
   - the top left of full screen;
   - list headers;
   - the row menu ("Open Spotify").
