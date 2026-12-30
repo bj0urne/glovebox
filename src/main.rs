@@ -342,6 +342,15 @@ fn spawn<T: Send + 'static>(
     });
 }
 
+/// Scripts whose letters or accents reach higher than the display's line (Hebrew and Arabic points,
+/// Thai tone marks, the Indic vowel signs, emoji...). The song title moves down two dots for them.
+fn tall_text(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(c, '\u{0590}'..='\u{10FF}' | '\u{1200}'..='\u{1CFF}' | '\u{A000}'..='\u{ABFF}'
+            | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}' | '\u{1F000}'..='\u{1FAFF}')
+    })
+}
+
 fn fmt_time(ms: i64) -> String {
     let s = (ms.max(0) / 1000) as i64;
     if s >= 3600 {
@@ -4283,6 +4292,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // ---- callbacks
     ui.on_fmt_time(|ms| ss(&fmt_time(ms as i64)));
+    ui.on_tall(|t| tall_text(&t));
     ui.on_ghost(|t| ss(&t.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect::<String>()));
     ui.on_login(|| {
         with(|a| {
@@ -4822,6 +4832,28 @@ fn main() -> Result<(), slint::PlatformError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Everyday scripts keep the title where it is; only the tall ones move it.
+    #[test]
+    fn tall_scripts() {
+        for t in ["Kvällståg", "フィジーSunburst", "夜に駆ける", "봄날", "Привет", "Μίκης", "Tiếng Việt"] {
+            assert!(!tall_text(t), "{t}");
+        }
+        for t in ["เพลงรักที่", "हिन्दी", "فيروز", "שלום", "🔥"] {
+            assert!(tall_text(t), "{t}");
+        }
+    }
+
+    /// The display font must have every script itself: whatever it lacks shows in a smooth system font.
+    #[test]
+    fn display_font_covers_scripts() {
+        let font = ttf_parser::Face::parse(include_bytes!("../ui/fonts/GloveboxDots-Square.ttf"), 0).unwrap();
+        let text = "Åé Dvořák Łódź Đừng Привет Ґї Μίκης フィジー ﾌｨｼﾞｰ 夜東京 周杰倫稻香陈奕迅 봄날 เพลงที่ हिन्दी বাংলা \
+                    தமிழ் తెలుగు ಕನ್ನಡ മലയാളം සිංහල မြန်မာ ខ្មែរ ລາວ བོད فيروز پښتو اردو שלום Հայ ქართ አማር ♥★♫→™ 🔥🎵";
+        for c in text.chars() {
+            assert!(font.glyph_index(c).is_some(), "no dots for {c:?}");
+        }
+    }
 
     /// A big, detailed (hard to compress) photo must still come out under Spotify's 256 KB limit.
     #[test]

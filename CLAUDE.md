@@ -20,7 +20,7 @@ Linux .deb.
 | `ui/widgets.slint` | Classic-Spotify widgets: `Pal`, `Bevel`, `RoundBtn`, `LedToggle`, `Field`, `PlasticButton` (the glowing UPDATE)... |
 | `src/update.rs` / `src/fx.rs` | Update check + self-install from GitHub releases / the button's press and release sounds. |
 | `packaging/make_icon.py` | Generates the app icon (all sizes + .ico + ui/icons/app.png). |
-| `packaging/make_square_dots.py` | Builds `ui/fonts/GloveboxDots-Square.ttf` from Doto Bold with square dots. |
+| `packaging/make_square_dots.py` | Builds `ui/fonts/GloveboxDots-Square.ttf`: Doto Bold with square dots, plus every other script from bitmap fonts. |
 | `README.md` / `docs/GUIDE.md` | Short GitHub front page (screenshot at `docs/screenshot.png`) / the full manual |
 | `build-macos.sh` | Builds Glovebox.app (iconset via sips/iconutil, ad-hoc codesign) into ~/Applications. |
 | `.github/workflows/build.yml` | CI builds for all three OSes. |
@@ -30,6 +30,8 @@ Linux .deb.
 - **Released:** 0.6.15 is committed and pushed to `main` (2026-12-30); the owner creates the
   release/tag in GitHub's UI. Repo is public.
   Next version: wait for his say-so; ask before committing.
+- **0.6.16 (preview, not released):** the display draws every script in square dots (owner: "フィジー"
+  came out in a smooth system font). See "Display font" below.
 - **0.6.15:** the title bar's minimise button did nothing on Windows (owner)
   and Linux X11. See "Title bar row" below for why; it now goes through `minimize-window` in Rust.
 - **0.6.14:** the "OPEN SPOTIFY →" text is gone from list headers and
@@ -296,6 +298,18 @@ Linux .deb.
     100-unit grid (`make_square_dots.py`, `SIDE`).
   - Wanted: **square dots, clearly separated, bright**. Round or merged dots read
     as a normal font, and he dislikes that.
+  - **Other scripts** are in the same font file, so nothing falls back to a smooth system font:
+    Doto only has basic Latin. `make_square_dots.py` turns bitmap fonts into square dots on Doto's
+    grid, one dot per pixel: Fusion Pixel 10px (kana, kanji, hangul, Cyrillic, Greek, Latin
+    Extended), 12px (rarer kanji), GNU Unifont (Arabic, Thai, Indic, symbols, emoji...). 60,000
+    characters, 7 MB; Doto's own glyphs are untouched. Its docstring says where to get the sources.
+  - Kanji are the Japanese shapes. Conjuncts in Indic scripts and Khmer aren't joined (Unifont has
+    no such glyphs): they show as separate letters with the joining sign.
+  - The font has Arabic joining (`init`/`medi`/`fina`/`rlig`) and centres Indic marks (`mark`).
+  - Unifont's letters are up to 14 dots above the baseline, the line has 9. `Marquee` lets them
+    reach outside the line, and the title moves down two dots for the tall scripts (`tall_text` in
+    main.rs, `Marquee.drop`), or the glass would cut their accents.
+  - The test `display_font_covers_scripts` fails if the font is rebuilt without the other scripts.
 - **Marquee** scrolls in whole-dot steps (`pitch = font-size/10`, `step-ms` 70). Dots
   switch columns like a real LED/VFD matrix rather than gliding. The repeat gap is 24 dots.
 - **Palette**: `Hifi.lit #7afbe2`, `lit-soft #5fe9d0` (brightened on request).

@@ -1,6 +1,6 @@
 [package]
 name = "glovebox"
-version = "0.6.15"
+version = "0.6.16"
 edition = "2024"
 description = "Classic-style desktop player for Spotify, with a car-stereo player bar (Rust + Slint)"
 publish = false
@@ -55,3 +55,6 @@ assets = [
     ["packaging/glovebox.desktop", "usr/share/applications/", "644"],
     ["packaging/glovebox-512.png", "usr/share/icons/hicolor/512x512/apps/glovebox.png", "644"],
 ]
+
+[dev-dependencies]
+ttf-parser = "0.25"      # reads the display font in a test

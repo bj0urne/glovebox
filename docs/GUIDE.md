@@ -51,7 +51,7 @@ If you're upgrading from the first version, Glovebox asks you to log in once mor
 
 ## Using it
 
-**The player bar** is styled like an old car stereo. The display shows the song (long names scroll), artist, time, track number and shuffle/repeat state. Click or drag along the segment bar to seek. Drag the volume knob up/down or use the scroll wheel on it.
+**The player bar** is styled like an old car stereo. The display shows the song (long names scroll), artist, time, track number and shuffle/repeat state. Names in any script (Japanese, Korean, Chinese, Cyrillic, Greek, Arabic, Thai, Hindi...) are drawn in the same square dots. Click or drag along the segment bar to seek. Drag the volume knob up/down or use the scroll wheel on it.
 
 **Search** finds songs, artists, albums and playlists. Artists, albums and playlists appear as rows of pictures above the songs (click the little arrow by a row's title to fold it away, and again to open it), and more songs load as you scroll. Open an album to see all its songs. Open an artist to see their albums and singles and a list of their songs (Spotify no longer gives personal apps an artist's top tracks, so the list comes from searching for the artist and keeps the songs they're credited on). Right-click any song and choose **Go to Artist** or **Go to Album**. Albums and other people's playlists have an **Add to Library** button.
 
@@ -134,7 +134,7 @@ To make a .deb: `cargo install cargo-deb && cargo deb`.
 
 Glovebox's own code is MIT-licensed (see [`LICENSE`](../LICENSE)).
 
-- **Fonts:** the display fonts are under the SIL Open Font License (`ui/fonts/OFL-*.txt`): Doto by Óliver Lalan (dot matrix; Glovebox makes its dots square with `packaging/make_square_dots.py`), DSEG7 by keshikan (7-segment) and Michroma by Vernon Adams (labels). They're renamed inside Glovebox, as the licence asks for modified copies.
+- **Fonts:** the display fonts are under the SIL Open Font License (`ui/fonts/OFL-*.txt`): Doto by Óliver Lalan (dot matrix; Glovebox makes its dots square with `packaging/make_square_dots.py`, which also adds the other scripts from Fusion Pixel by TakWolf and GNU Unifont), DSEG7 by keshikan (7-segment) and Michroma by Vernon Adams (labels). They're renamed inside Glovebox, as the licence asks for modified copies.
 - **Slint:** used under its royalty-free licence, which requires the "About Slint" notice in **Help → About Glovebox**.
 
 Glovebox is an independent project, not affiliated with or endorsed by Spotify. Spotify is a trademark of Spotify AB.

@@ -1,7 +1,7 @@
 // Car-stereo parts for the player bar: spun-metal buttons, brushed keys with LEDs,
 // a glowing dot-matrix display, a segment progress bar and a volume knob.
 
-import "fonts/GloveboxDots-Square.ttf";   // Doto with square dots, see packaging/make_square_dots.py
+import "fonts/GloveboxDots-Square.ttf";   // Doto + bitmap fonts for every other script, as square dots: see packaging/make_square_dots.py
 import "fonts/Michroma-Regular.ttf";
 import "fonts/DSEG7Classic-Bold.ttf";
 
@@ -26,6 +26,7 @@ export component Marquee inherits Rectangle {
     in property <string> font-family;
     in property <color> text-color: Hifi.lit;
     in property <bool> centered;
+    in property <int> drop;                     // whole dots to move the text down
     in property <float> step-ms: 70;            // time per one-dot step
     property <length> pitch: root.font-size / 10;
     property <length> gap: root.pitch * 24;     // blank columns between the end and the repeat
@@ -41,26 +42,34 @@ export component Marquee inherits Rectangle {
     out property <bool> scrolling: root.dist > 0;
     out property <length> shift: root.off;
     out property <length> loop-w: root.loop-steps * root.pitch;
-    clip: true;
     // it scrolls whatever doesn't fit, so it never needs more room than it's given: without this
     // the text's own width became the display's minimum, and a long artist or song name pushed
     // the keys out of the right side of a compact window
     min-width: 0px;
     horizontal-stretch: 1;
     height: t1.preferred-height;
-    t1 := Text {
-        x: root.dist > 0 ? -root.off : (root.centered ? Math.round((root.width - self.width) / 2 / root.pitch) * root.pitch : 0px);
-        width: self.preferred-width;
-        text: root.text; color: root.text-color;
-        font-size: root.font-size; font-family: root.font-family;
-        vertical-alignment: center; height: root.height;
-    }
-    if root.dist > 0: Text {
-        x: -root.off + root.loop-steps * root.pitch;
-        width: self.preferred-width;
-        text: root.text; color: root.text-color;
-        font-size: root.font-size; font-family: root.font-family;
-        vertical-alignment: center; height: root.height;
+    // Cut off at the sides only: Thai, Arabic, Hindi... stack marks above and below their letters,
+    // up to a few dots outside the line, and those may reach into the space around it. The text
+    // itself is as tall as this box, because a Text cuts off whatever leaves its own box.
+    Rectangle {
+        y: -5 * root.pitch; width: root.width; height: root.height + 10 * root.pitch;
+        clip: true;
+        t1 := Text {
+            x: root.dist > 0 ? -root.off : (root.centered ? Math.round((root.width - self.width) / 2 / root.pitch) * root.pitch : 0px);
+            y: root.drop * root.pitch;
+            width: self.preferred-width;
+            text: root.text; color: root.text-color;
+            font-size: root.font-size; font-family: root.font-family;
+            vertical-alignment: center; height: root.height + 10 * root.pitch;
+        }
+        if root.dist > 0: Text {
+            x: -root.off + root.loop-steps * root.pitch;
+            y: root.drop * root.pitch;
+            width: self.preferred-width;
+            text: root.text; color: root.text-color;
+            font-size: root.font-size; font-family: root.font-family;
+            vertical-alignment: center; height: root.height + 10 * root.pitch;
+        }
     }
 }
 
@@ -293,6 +302,7 @@ export component Vfd inherits Rectangle {
     property <length> col-w: max(root.top-w, root.bot-w);
     pure callback fmt-time(int) -> string;
     pure callback ghost(string) -> string;
+    pure callback tall(string) -> bool;     // has letters taller than the line (see `tall_text`)
     callback seek(float);
     callback title-clicked();
     callback artist-clicked();
@@ -332,6 +342,7 @@ export component Vfd inherits Rectangle {
                     }
                     Marquee {
                         text: root.title; font-family: Hifi.dots; font-size: 20px; text-color: Hifi.lit;
+                        drop: root.tall(root.title) ? 2 : 0;    // the glass ends just above this line
                         TouchArea {
                             enabled: root.has-track;
                             mouse-cursor: self.enabled ? pointer : default;

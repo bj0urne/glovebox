@@ -776,6 +776,7 @@ export component AppWindow inherits Window {
     pure callback drag-payload(int, int) -> data-transfer;   // row, sel-version
     pure callback payload-kind(data-transfer, string) -> int; // 0 none, 1 copy, 2 move
     pure callback fmt-time(int) -> string;
+    pure callback tall(string) -> bool;
     pure callback ghost(string) -> string;
 
     // column widths, shared by header and rows
@@ -1326,6 +1327,7 @@ export component AppWindow inherits Window {
                             shuffle: root.shuffle; repeat: root.repeat;
                             streaming: root.device-name != "This computer" || root.connect-mode;   // Connect mode only ever receives
                             fmt-time(ms) => { root.fmt-time(ms) }
+                            tall(t) => { root.tall(t) }
                             ghost(t) => { root.ghost(t) }
                             seek(v) => { root.seek(v); }
                         }
@@ -1548,6 +1550,7 @@ export component AppWindow inherits Window {
                     shuffle: root.shuffle; repeat: root.repeat;
                     streaming: root.device-name != "This computer" || root.connect-mode;   // Connect mode only ever receives
                     fmt-time(ms) => { root.fmt-time(ms) }
+                    tall(t) => { root.tall(t) }
                     ghost(t) => { root.ghost(t) }
                     seek(v) => { root.seek(v); }
                 }
