@@ -19,7 +19,7 @@ Linux .deb.
 | `ui/stereo.slint` | Car-stereo parts: `Hifi` palette, `Marquee` (dot-step scrolling text), `MetalBtn`, `MetalKey` (LED keys), `SegBar` (seek), `Knob` (volume). Fonts are imported here. |
 | `ui/widgets.slint` | Classic-Spotify widgets: `Pal`, `Bevel`, `RoundBtn`, `LedToggle`, `Field`, `PlasticButton` (the glowing UPDATE)... |
 | `src/update.rs` / `src/fx.rs` | Update check + self-install from GitHub releases / the button's press and release sounds. |
-| `packaging/make_icon.py` | Generates the app icon (all sizes + .ico + ui/icons/app.png). |
+| `packaging/make_icon.py` | Generates the app icon (all sizes + .ico + packaging/icons + ui/icons/app*.png). |
 | `packaging/make_square_dots.py` | Builds `ui/fonts/GloveboxDots-Square.ttf`: Doto Bold with square dots, plus every other script from bitmap fonts. |
 | `README.md` / `docs/GUIDE.md` | Short GitHub front page (screenshot at `docs/screenshot.png`) / the full manual |
 | `build-macos.sh` | Builds Glovebox.app (iconset via sips/iconutil, ad-hoc codesign) into ~/Applications. |
@@ -27,10 +27,13 @@ Linux .deb.
 
 ## Where we are (handoff, 2026-12-15)
 
-- **Released:** 0.6.15 is committed and pushed to `main` (2026-12-30); the owner creates the
+- **Released:** 0.6.17 is committed and pushed to `main` (2026-12-30); the owner creates the
   release/tag in GitHub's UI. Repo is public.
   Next version: wait for his say-so; ask before committing.
-- **0.6.16 (preview, not released):** the display draws every script in square dots (owner: "フィジー"
+- **0.6.17:** the app icon had white corners in the Windows taskbar
+  (owner). Exact icon sizes from the .exe there, and small sizes drawn separately everywhere.
+  See "Icon" below.
+- **0.6.16** (never on its own, went out with 0.6.17): the display draws every script in square dots (owner: "フィジー"
   came out in a smooth system font). See "Display font" below.
 - **0.6.15:** the title bar's minimise button did nothing on Windows (owner)
   and Linux X11. See "Title bar row" below for why; it now goes through `minimize-window` in Rust.
@@ -331,6 +334,13 @@ Linux .deb.
     1024 grid, metal 54, bezel 34. That keeps the inner corners proportional; inset
     outlines looked too tight.
   - It took many iterations; change it only if asked.
+  - 16-64 px are drawn separately (`small()` in make_icon.py) with the rings on whole pixels.
+    Plain shrinking fades the ring's straight sides and leaves its corners looking white.
+  - Windows: `set_windows_icon` loads the 16/32 px icons (times the display scale) from the .exe.
+    Slint's `icon` hands Windows one 256 px picture, which the taskbar shrinks by skipping
+    pixels, so `native-icon` turns that off there.
+  - The top row picks `ui/icons/app-<px>.png` by display scale; Linux installs
+    `packaging/icons/*` into hicolor; macOS uses them in the .icns.
 
 ## Staying under Spotify's request limits (important)
 

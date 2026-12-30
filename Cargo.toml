@@ -1,6 +1,6 @@
 [package]
 name = "glovebox"
-version = "0.6.16"
+version = "0.6.17"
 edition = "2024"
 description = "Classic-style desktop player for Spotify, with a car-stereo player bar (Rust + Slint)"
 publish = false
@@ -53,6 +53,11 @@ extended-description = "A classic-style desktop music player for Spotify Premium
 assets = [
     ["target/release/glovebox", "usr/bin/", "755"],
     ["packaging/glovebox.desktop", "usr/share/applications/", "644"],
+    ["packaging/icons/16.png", "usr/share/icons/hicolor/16x16/apps/glovebox.png", "644"],
+    ["packaging/icons/24.png", "usr/share/icons/hicolor/24x24/apps/glovebox.png", "644"],
+    ["packaging/icons/32.png", "usr/share/icons/hicolor/32x32/apps/glovebox.png", "644"],
+    ["packaging/icons/48.png", "usr/share/icons/hicolor/48x48/apps/glovebox.png", "644"],
+    ["packaging/icons/64.png", "usr/share/icons/hicolor/64x64/apps/glovebox.png", "644"],
     ["packaging/glovebox-512.png", "usr/share/icons/hicolor/512x512/apps/glovebox.png", "644"],
 ]
 

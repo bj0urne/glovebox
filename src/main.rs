@@ -4185,6 +4185,32 @@ fn animate_window(ui: &AppWindow, pos: Option<slint::PhysicalPosition>, size: sl
     });
 }
 
+/// The taskbar, Alt+Tab and window icon, taken from the .exe at exactly the sizes this display
+/// scale uses. (Given one big picture, Windows shrinks it by skipping pixels: most of the icon's
+/// metal ring disappears and only its corners are left, as white marks.)
+#[cfg(target_os = "windows")]
+fn set_windows_icon(w: &slint::winit_030::winit::window::Window) {
+    use slint::winit_030::winit::{
+        dpi::PhysicalSize,
+        platform::windows::{IconExtWindows, WindowExtWindows},
+        window::Icon,
+    };
+    thread_local!(static DONE: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) });
+    let scale = w.scale_factor();
+    if DONE.with(|d| d.replace(scale)) == scale {
+        return;
+    }
+    let load = |px: f64| {
+        let px = (px * scale).round() as u32;
+        // 1: the icon's id in the .exe (build.rs)
+        Icon::from_resource(1, Some(PhysicalSize::new(px, px)))
+            .map_err(|e| log::warn!("couldn't load the {px} px icon: {e}"))
+            .ok()
+    };
+    w.set_window_icon(load(16.0));
+    w.set_taskbar_icon(load(32.0));
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     // macOS: let Glovebox's top row (view buttons, and the Spotify logo in compact mode) share the
@@ -4201,6 +4227,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let _ = rt();
     let ui = AppWindow::new()?;
+    ui.set_native_icon(cfg!(target_os = "windows"));
     // the About dialog shows this version (the update popup sets it again)
     ui.set_update_current(env!("CARGO_PKG_VERSION").into());
     // Linux: lets the dock/taskbar match the window to glovebox.desktop (and its icon); must be set before the window shows
@@ -4381,6 +4408,9 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
         ui.window().on_winit_window_event(move |_win, ev| {
+            // on the first event, then only when the display scale has changed
+            #[cfg(target_os = "windows")]
+            _win.with_winit_window(|w| set_windows_icon(w));
             #[cfg(target_os = "windows")]
             if let winit::event::WindowEvent::Resized(_) = ev {
                 _win.with_winit_window(|w| {

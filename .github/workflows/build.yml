@@ -51,6 +51,11 @@ jobs:
             sips -z $s $s packaging/glovebox.png --out icon.iconset/icon_${s}x${s}.png
             sips -z $((s*2)) $((s*2)) packaging/glovebox.png --out icon.iconset/icon_${s}x${s}@2x.png
           done
+          # the small ones are drawn to fit the pixel grid, not shrunk
+          cp packaging/icons/16.png icon.iconset/icon_16x16.png
+          cp packaging/icons/32.png icon.iconset/icon_16x16@2x.png
+          cp packaging/icons/32.png icon.iconset/icon_32x32.png
+          cp packaging/icons/64.png icon.iconset/icon_32x32@2x.png
           iconutil -c icns icon.iconset -o out/Glovebox.app/Contents/Resources/Glovebox.icns
           # ad-hoc signature (no Apple account needed): without one, a downloaded app shows as "damaged"
           codesign --force --deep --sign - out/Glovebox.app
@@ -85,6 +90,7 @@ jobs:
           cp dl/glovebox-linux-x86_64/*.deb rel/
           mkdir -p tb/glovebox-linux-x86_64
           cp dl/glovebox-linux-x86_64/glovebox packaging/install.sh packaging/uninstall.sh packaging/glovebox.desktop tb/glovebox-linux-x86_64/
+          cp -r packaging/icons tb/glovebox-linux-x86_64/icons
           cp packaging/glovebox-512.png tb/glovebox-linux-x86_64/glovebox.png
           chmod +x tb/glovebox-linux-x86_64/glovebox tb/glovebox-linux-x86_64/install.sh tb/glovebox-linux-x86_64/uninstall.sh
           tar czf rel/glovebox-linux-x86_64.tar.gz -C tb glovebox-linux-x86_64

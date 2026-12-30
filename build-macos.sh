@@ -20,6 +20,11 @@ for s in 16 32 128 256 512; do
   sips -z $s $s packaging/glovebox.png --out icon.iconset/icon_${s}x${s}.png >/dev/null
   d=$((s*2)); [ $d -le 1024 ] && sips -z $d $d packaging/glovebox.png --out icon.iconset/icon_${s}x${s}@2x.png >/dev/null
 done
+# the small ones are drawn to fit the pixel grid, not shrunk
+cp packaging/icons/16.png icon.iconset/icon_16x16.png
+cp packaging/icons/32.png icon.iconset/icon_16x16@2x.png
+cp packaging/icons/32.png icon.iconset/icon_32x32.png
+cp packaging/icons/64.png icon.iconset/icon_32x32@2x.png
 iconutil -c icns icon.iconset -o "$APP/Contents/Resources/Glovebox.icns"
 rm -rf icon.iconset
 codesign --force --deep --sign - "$APP" 2>/dev/null || true

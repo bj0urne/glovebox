@@ -14,12 +14,14 @@ fi
 # the app
 rm -f ~/.local/bin/glovebox
 rm -f ~/.local/share/applications/glovebox.desktop
-rm -f ~/.local/share/icons/hicolor/512x512/apps/glovebox.png
+for s in 16 24 32 48 64 512; do
+    rm -f ~/.local/share/icons/hicolor/${s}x$s/apps/glovebox.png
+    rmdir ~/.local/share/icons/hicolor/${s}x$s/apps ~/.local/share/icons/hicolor/${s}x$s 2>/dev/null || true
+done
 [ -f ~/.local/share/icons/hicolor/icon-theme.cache ] && gtk-update-icon-cache -f -t ~/.local/share/icons/hicolor >/dev/null 2>&1 || true
 update-desktop-database ~/.local/share/applications >/dev/null 2>&1 || true
 # folders install.sh may have created: removed only if nothing else is in them
-for d in ~/.local/share/icons/hicolor/512x512/apps ~/.local/share/icons/hicolor/512x512 \
-         ~/.local/share/icons/hicolor ~/.local/share/icons ~/.local/share/applications ~/.local/bin; do
+for d in ~/.local/share/icons/hicolor ~/.local/share/icons ~/.local/share/applications ~/.local/bin; do
     rmdir "$d" 2>/dev/null || true
 done
 echo "Removed the Glovebox app."

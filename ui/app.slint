@@ -575,7 +575,9 @@ export component AppWindow inherits Window {
     min-height: root.connect-mode || (root.compact && root.compact-min) ? root.row-h + 706px : root.small-min ? 360px : 600px;
     background: Pal.base;
     default-font-family: "Noto Sans";
-    icon: @image-url("icons/app.png");
+    // Windows: Rust sets it, from the sizes in the .exe (see set_windows_icon)
+    icon: root.native-icon ? @image-url("") : @image-url("icons/app.png");
+    in property <bool> native-icon;
     // Windows and Linux: no system title bar; the menus share one row with the window buttons
     no-frame: root.custom-frame;
     resize-border-width: root.custom-frame && !root.maximized && root.art-mode != ArtMode.full ? 5px : 0px;
@@ -1951,7 +1953,14 @@ export component AppWindow inherits Window {
             padding-left: 10px; spacing: 2px; alignment: start;
             VerticalLayout {
                 alignment: center; padding-right: 6px;
-                Image { source: @image-url("icons/app.png"); width: 16px; height: 16px; }
+                // drawn for each display scale: shrinking the big one here leaves jagged, white corners
+                Image {
+                    property <float> px: 16px / 1phx;
+                    source: self.px < 18 ? @image-url("icons/app-16.png") : self.px < 22 ? @image-url("icons/app-20.png")
+                        : self.px < 26 ? @image-url("icons/app-24.png") : self.px < 30 ? @image-url("icons/app-28.png")
+                        : self.px < 40 ? @image-url("icons/app-32.png") : @image-url("icons/app-48.png");
+                    width: 16px; height: 16px;
+                }
             }
             Rectangle {
                 width: 38px;
