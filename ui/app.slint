@@ -727,6 +727,7 @@ export component AppWindow inherits Window {
     callback clear-queue();
     callback jump(int);
     callback open-spotify-now();
+    callback minimize-window();
     callback open-spotify-view();
     callback open-spotify-row(int);
     callback sort-by(string);
@@ -2052,7 +2053,7 @@ export component AppWindow inherits Window {
                 if root.custom-frame: Divider { }
             }
             if root.custom-frame: HorizontalLayout {
-                WinButton { icon: @image-url("icons/win-min.svg"); clicked => { root.minimized = true; } }
+                WinButton { icon: @image-url("icons/win-min.svg"); clicked => { root.minimize-window(); } }
                 WinButton { icon: root.maximized ? @image-url("icons/win-restore.svg") : @image-url("icons/win-max.svg"); clicked => { root.maximized = !root.maximized; } }
                 WinButton { icon: @image-url("icons/win-close.svg"); danger: true; clicked => { root.close(); } }
             }

@@ -4403,6 +4403,18 @@ fn main() -> Result<(), slint::PlatformError> {
             EventResult::Propagate
         });
     }
+    // The title bar's minimise button asks the system directly. Setting Slint's `minimized` from
+    // the .slint file only takes effect a moment later, and Slint's redraw check (every frame while
+    // something animates) sees a window that isn't minimised yet and puts it back to false first.
+    {
+        let w = ui.as_weak();
+        ui.on_minimize_window(move || {
+            use slint::winit_030::WinitWindowAccessor;
+            if let Some(u) = w.upgrade() {
+                u.window().with_winit_window(|w| w.set_minimized(true));
+            }
+        });
+    }
     ui.set_spotify_logo(spotify_logo());
     ui.on_jump(|k| {
         with(|a| a.jump(k));

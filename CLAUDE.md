@@ -27,9 +27,11 @@ Linux .deb.
 
 ## Where we are (handoff, 2026-12-15)
 
-- **Released:** 0.6.14 is committed and pushed to `main` (2026-12-27); the owner creates the
+- **Released:** 0.6.15 is committed and pushed to `main` (2026-12-30); the owner creates the
   release/tag in GitHub's UI. Repo is public.
   Next version: wait for his say-so; ask before committing.
+- **0.6.15:** the title bar's minimise button did nothing on Windows (owner)
+  and Linux X11. See "Title bar row" below for why; it now goes through `minimize-window` in Rust.
 - **0.6.14:** the "OPEN SPOTIFY →" text is gone from list headers and
   full screen: everywhere it's the logo (or the word "Spotify") + box-and-arrow, one link.
 - **0.6.13** (was previewed as 0.6.12-preview…preview4):
@@ -170,6 +172,10 @@ Linux .deb.
     on macOS; `visible: false` elsewhere). Everything else starts below `frame-h`.
   - Windows gets the system shadow via `set_undecorated_shadow`. Linux:
     `set_xdg_app_id("glovebox")` lets the dock match the window to glovebox.desktop and its icon.
+  - **Minimise** calls winit directly (`minimize-window` → `set_minimized(true)`). Don't go back to
+    `root.minimized = true`: Slint 1.19 applies that property a moment later, and its redraw check
+    (`is_minimized_on_screen`, runs while anything animates) resets it to false before then, so
+    the click is lost.
   - `Divider` is the separator (the widgets' `Groove` is a slider: don't mix them up).
 - **Dialogs and the login card:** 12 px corners, matching macOS window corners. Dialogs
   animate both ways: in, they fade in and settle 16 px up; out, the same backwards.
@@ -464,6 +470,11 @@ Retry-After waits, and then *everything* fails (empty sidebar, empty lists). So:
   at it. Measure alignment by scanning pixel rows.
 - Without a D-Bus session, souvlaki panics in its own thread. The app keeps running, so
   that is harmless in tests.
+- **The Windows build under Wine:** `cargo build --release --target x86_64-pc-windows-gnu` (needs
+  `mingw-w64`), then run it with Wine in Xvfb + openbox with the default renderer and
+  `LIBGL_ALWAYS_SOFTWARE=1` (the software renderer finds no fonts there). Start Wine with a clean
+  environment (`env -i`), and set `HKCU\Software\Wine\X11 Driver` `Decorated`=`N`, or the window
+  manager's frame covers our title bar. Good for window behaviour; it isn't real Windows.
 - Mock Web API / fake Soloist: see "The restart bug" above (env overrides `GLOVEBOX_API_BASE`,
   `GLOVEBOX_TOKEN_URL`, `GLOVEBOX_SOLOIST_DIR`, `GLOVEBOX_SOLOIST_URL`). They live in /tmp, so
   recreate them if they're gone.
